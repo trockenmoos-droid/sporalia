@@ -1,0 +1,274 @@
+// Offline render test: proves the instrument actually sounds, that notes
+// gate properly, and that nothing blows up under rapid parameter changes.
+// Build with -DSPORALIA_BUILD_TESTS=ON, run: SporaliaRender <outdir>
+
+#include "../Source/PluginProcessor.h"
+#include <cmath>
+#include <cstdio>
+
+static juce::File writeTestSample (const juce::File& dir)
+{
+    // A 3-second evolving source: drifting partials plus filtered noise, so
+    // grains have something with spectral movement to chew on.
+    const double sr = 48000.0;
+    const int len = (int) (sr * 3.0);
+    juce::AudioBuffer<float> buf (2, len);
+    juce::Random rng (1234);
+
+    for (int i = 0; i < len; ++i)
+    {
+        const double t = (double) i / sr;
+        double v = 0.0;
+        for (int h = 1; h <= 6; ++h)
+            v += std::sin (juce::MathConstants<double>::twoPi * (110.0 * h + 3.0 * std::sin (t * 0.3 * h)) * t)
+                 / (double) (h * h);
+        v = v * 0.35 + (rng.nextDouble() - 0.5) * 0.08;
+        v *= 0.5 + 0.5 * std::sin (t * 1.7);
+
+        buf.setSample (0, i, (float) v);
+        buf.setSample (1, i, (float) (v * 0.9));
+    }
+
+    auto file = dir.getChildFile ("source.wav");
+    file.deleteFile();
+    juce::WavAudioFormat fmt;
+    std::unique_ptr<juce::FileOutputStream> os (file.createOutputStream());
+    std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (os.get(), sr, 2, 24, {}, 0));
+    if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (buf, 0, len); }
+    return file;
+}
+
+struct Stats { float peak = 0.0f, rms = 0.0f; bool bad = false; };
+
+static Stats analyse (const juce::AudioBuffer<float>& b)
+{
+    Stats s;
+    double sum = 0.0;
+    for (int ch = 0; ch < b.getNumChannels(); ++ch)
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const float v = b.getSample (ch, i);
+            if (std::isnan (v) || std::isinf (v)) s.bad = true;
+            s.peak = juce::jmax (s.peak, std::abs (v));
+            sum += (double) v * v;
+        }
+    s.rms = (float) std::sqrt (sum / juce::jmax (1, b.getNumChannels() * b.getNumSamples()));
+    return s;
+}
+
+/** Renders `seconds` of audio, calling `midiFor` to fill each block's MIDI. */
+static juce::AudioBuffer<float> render (SporaliaProcessor& p, double sr, int blockSize,
+                                        double seconds,
+                                        std::function<void (juce::MidiBuffer&, int blockStart)> midiFor)
+{
+    const int total = (int) (sr * seconds);
+    juce::AudioBuffer<float> out (2, total);
+    out.clear();
+
+    juce::AudioBuffer<float> block (2, blockSize);
+
+    for (int pos = 0; pos < total; pos += blockSize)
+    {
+        const int n = juce::jmin (blockSize, total - pos);
+        block.setSize (2, n, false, false, true);
+        block.clear();
+
+        juce::MidiBuffer midi;
+        if (midiFor) midiFor (midi, pos);
+
+        p.processBlock (block, midi);
+
+        for (int ch = 0; ch < 2; ++ch)
+            out.copyFrom (ch, pos, block, ch, 0, n);
+    }
+    return out;
+}
+
+static void writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double sr)
+{
+    f.deleteFile();
+    juce::WavAudioFormat fmt;
+    std::unique_ptr<juce::FileOutputStream> os (f.createOutputStream());
+    std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (os.get(), sr, 2, 24, {}, 0));
+    if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); }
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+
+    const juce::File outDir (argc > 1 ? juce::String (argv[1])
+                                      : juce::File::getCurrentWorkingDirectory().getFullPathName());
+    outDir.createDirectory();
+
+    const double sr = 48000.0;
+    const int blockSize = 512;
+    int failures = 0;
+
+    auto check = [&failures] (bool ok, const char* what)
+    {
+        std::printf ("  [%s] %s\n", ok ? "PASS" : "FAIL", what);
+        if (! ok) ++failures;
+    };
+
+    SporaliaProcessor proc;
+    proc.prepareToPlay (sr, blockSize);
+
+    const auto sample = writeTestSample (outDir);
+    std::printf ("Source sample: %s\n", sample.getFullPathName().toRawUTF8());
+    check (proc.loadSampleFile (sample), "sample loads");
+
+    // --- 1. silent with no notes held ------------------------------------
+    {
+        auto b = render (proc, sr, blockSize, 1.0, nullptr);
+        auto s = analyse (b);
+        std::printf ("1. no notes      peak %.4f  rms %.5f\n", s.peak, s.rms);
+        check (! s.bad, "no NaN/Inf");
+        check (s.peak < 0.001f, "silent when nothing is held");
+    }
+
+    // --- 2. a single held note sounds, then releases ----------------------
+    {
+        auto b = render (proc, sr, blockSize, 4.0, [sr] (juce::MidiBuffer& m, int pos)
+        {
+            if (pos == 0)
+                m.addEvent (juce::MidiMessage::noteOn (1, 60, 0.9f), 0);
+            else if (pos <= (int) (sr * 2.0) && pos + 512 > (int) (sr * 2.0))
+                m.addEvent (juce::MidiMessage::noteOff (1, 60), (int) (sr * 2.0) - pos);
+        });
+
+        auto s = analyse (b);
+        const int tailStart = (int) (sr * 3.6);
+        juce::AudioBuffer<float> tail (2, b.getNumSamples() - tailStart);
+        for (int ch = 0; ch < 2; ++ch)
+            tail.copyFrom (ch, 0, b, ch, tailStart, tail.getNumSamples());
+        auto ts = analyse (tail);
+
+        std::printf ("2. one note      peak %.4f  rms %.5f   tail rms %.6f\n", s.peak, s.rms, ts.rms);
+        check (! s.bad, "no NaN/Inf");
+        check (s.rms > 0.01f, "note produces audible output");
+        check (s.peak <= 1.0f, "stays within full scale (limiter holds)");
+        check (ts.rms < s.rms * 0.25f, "decays after note-off (release works)");
+        writeWav (outDir.getChildFile ("note.wav"), b, sr);
+    }
+
+    // --- 3. polyphony: a chord is louder but not N times louder -----------
+    {
+        auto one = render (proc, sr, blockSize, 2.0, [] (juce::MidiBuffer& m, int pos)
+        {
+            if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 60, 0.9f), 0);
+        });
+        proc.reset();
+
+        auto chord = render (proc, sr, blockSize, 2.0, [] (juce::MidiBuffer& m, int pos)
+        {
+            if (pos == 0)
+                for (int n : { 48, 55, 60, 64, 67, 72 })
+                    m.addEvent (juce::MidiMessage::noteOn (1, n, 0.9f), 0);
+        });
+        proc.reset();
+
+        auto s1 = analyse (one), sc = analyse (chord);
+        const float ratio = sc.rms / juce::jmax (1.0e-6f, s1.rms);
+        std::printf ("3. 6-note chord  rms %.5f vs one-note %.5f  (x%.2f)\n", sc.rms, s1.rms, ratio);
+        check (! sc.bad, "no NaN/Inf");
+        check (sc.rms > s1.rms, "chord is louder than one note");
+        check (ratio < 3.0f, "voice-count normalisation holds it under 3x");
+        writeWav (outDir.getChildFile ("chord.wav"), chord, sr);
+    }
+
+    // --- 4. voice stealing: more notes than voices ------------------------
+    {
+        juce::Random rng (7);
+        auto b = render (proc, sr, blockSize, 4.0, [&rng] (juce::MidiBuffer& m, int pos)
+        {
+            if (pos % 2048 == 0)
+            {
+                m.addEvent (juce::MidiMessage::noteOn (1, 36 + rng.nextInt (60), 0.8f), 0);
+                if (rng.nextFloat() < 0.3f)
+                    m.addEvent (juce::MidiMessage::noteOff (1, 36 + rng.nextInt (60)), 1);
+            }
+        });
+        auto s = analyse (b);
+        std::printf ("4. voice steal   peak %.4f  rms %.5f\n", s.peak, s.rms);
+        check (! s.bad, "no NaN/Inf under voice stealing");
+        check (s.peak <= 1.0f, "no runaway level");
+        proc.reset();
+    }
+
+    // --- 5. parameter thrash while playing --------------------------------
+    {
+        juce::Random rng (99);
+        auto& apvts = proc.apvts;
+        juce::StringArray ids { "density", "size", "pitchvar", "scatter", "shape",
+                                "feedback", "stretch", "mix", "jitter", "drift",
+                                "position", "length", "attack", "release" };
+
+        const int total = (int) (sr * 4.0);
+        juce::AudioBuffer<float> block (2, blockSize);
+        Stats worst;
+
+        for (int pos = 0; pos < total; pos += blockSize)
+        {
+            for (int k = 0; k < 3; ++k)
+                if (auto* prm = apvts.getParameter (ids[rng.nextInt (ids.size())]))
+                    prm->setValueNotifyingHost (rng.nextFloat());
+
+            block.clear();
+            juce::MidiBuffer midi;
+            if (pos == 0)
+                for (int n : { 52, 59, 64 })
+                    midi.addEvent (juce::MidiMessage::noteOn (1, n, 0.9f), 0);
+
+            proc.processBlock (block, midi);
+            auto s = analyse (block);
+            worst.peak = juce::jmax (worst.peak, s.peak);
+            worst.bad = worst.bad || s.bad;
+        }
+        std::printf ("5. param thrash  peak %.4f\n", worst.peak);
+        check (! worst.bad, "no NaN/Inf under random parameter changes");
+        check (worst.peak <= 1.0f, "limiter holds under parameter thrash");
+    }
+
+    // --- 6. drone mode still works ----------------------------------------
+    {
+        proc.reset();
+        if (auto* g = proc.apvts.getParameter ("midigated"))
+            g->setValueNotifyingHost (0.0f);
+
+        auto b = render (proc, sr, blockSize, 2.0, nullptr);
+        auto s = analyse (b);
+        std::printf ("6. drone mode    peak %.4f  rms %.5f\n", s.peak, s.rms);
+        check (! s.bad, "no NaN/Inf");
+        check (s.rms > 0.005f, "drone sounds with no MIDI");
+        writeWav (outDir.getChildFile ("drone.wav"), b, sr);
+    }
+
+    // --- 7. GUI snapshot ---------------------------------------------------
+    {
+        if (auto* ed = proc.createEditorIfNeeded())
+        {
+            ed->setSize (1400, 860);
+
+            // Let the animation timers run so the spore field has particles
+            // in it, rather than snapshotting an empty panel.
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (1800);
+
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true);
+            auto png = outDir.getChildFile ("gui.png");
+            png.deleteFile();
+            juce::FileOutputStream os (png);
+            juce::PNGImageFormat fmt;
+            const bool ok = img.isValid() && fmt.writeImageToStream (img, os);
+            std::printf ("7. gui snapshot  %d x %d\n", img.getWidth(), img.getHeight());
+            check (ok && img.getWidth() == 1400, "editor renders a snapshot");
+            proc.editorBeingDeleted (ed);
+            delete ed;
+        }
+        else check (false, "editor created");
+    }
+
+    std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL PASSED" : "FAILURES",
+                 failures, failures == 1 ? "" : "s");
+    return failures == 0 ? 0 : 1;
+}

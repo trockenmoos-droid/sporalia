@@ -1,0 +1,54 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include "GranularEngine.h"
+
+class SporaliaProcessor : public juce::AudioProcessor
+{
+public:
+    SporaliaProcessor();
+    ~SporaliaProcessor() override = default;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+
+    const juce::String getName() const override { return "Sporalia"; }
+    bool acceptsMidi()  const override { return true; }
+    bool producesMidi() const override { return false; }
+    bool isMidiEffect() const override { return false; }
+    double getTailLengthSeconds() const override { return 4.0; }
+
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return "forest floor drift"; }
+    void changeProgramName (int, const juce::String&) override {}
+
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    /** Loads a sample from disk into the engine. Safe to call from the UI. */
+    bool loadSampleFile (const juce::File& file);
+
+    juce::AudioProcessorValueTreeState apvts;
+    GranularEngine engine;
+
+    juce::String  getLoadedFileName() const  { return loadedFileName; }
+    const juce::AudioBuffer<float>& getSourceForDisplay() const { return displayBuffer; }
+
+private:
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    GrainParams gatherParams() const;
+
+    juce::AudioFormatManager formatManager;
+    juce::AudioBuffer<float> displayBuffer;
+    juce::String loadedFileName { "no sample loaded" };
+    juce::dsp::Limiter<float> limiter;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SporaliaProcessor)
+};

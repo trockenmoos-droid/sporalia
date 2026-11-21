@@ -1,0 +1,125 @@
+#pragma once
+#include "PluginProcessor.h"
+#include "LookAndFeel.h"
+#include "ToolColumn.h"
+#include "Tools.h"
+
+/** A single spore particle drifting in the central display. */
+struct Spore
+{
+    float x = 0.0f, y = 0.0f, vx = 0.0f, vy = 0.0f, r = 2.0f, life = 1.0f, alpha = 1.0f;
+};
+
+/** The animated centre panel. Doubles as the gesture surface for the tool
+    column: with a tool armed, dragging here steers engine parameters. */
+class SporeField : public juce::Component,
+                   private juce::Timer
+{
+public:
+    explicit SporeField (SporaliaProcessor& p);
+
+    void paint (juce::Graphics&) override;
+
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp   (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+    void setArmedTool (Tool t) { armed = t; repaint(); }
+
+private:
+    void timerCallback() override;
+
+    void beginGesture();
+    void applyGesture (const juce::MouseEvent&);
+    void endGesture();
+
+    juce::RangedAudioParameter* param (const char* id) const;
+    void setNormalised (const char* id, float v);
+
+    SporaliaProcessor& proc;
+    std::vector<Spore> spores;
+    juce::Random rng;
+
+    Tool armed = Tool::gather;
+
+    // gesture state
+    bool  dragging = false;
+    juce::Point<float> dragStart, dragNow, hoverPos;
+    bool  showCursor = false;
+    float snapPrimary = 0.0f, snapSecondary = 0.0f;
+    std::vector<std::pair<juce::String, float>> meltSnapshot;  // id -> normalised
+    std::vector<float> meltDirections;
+    juce::String readout;
+};
+
+/** Waveform strip along the bottom with a moving playhead. */
+class WaveStrip : public juce::Component,
+                  private juce::Timer
+{
+public:
+    explicit WaveStrip (SporaliaProcessor& p);
+    void paint (juce::Graphics&) override;
+    void rebuild();
+
+private:
+    void timerCallback() override { repaint(); }
+
+    SporaliaProcessor& proc;
+    juce::Path outline;
+    int cachedSamples = 0;
+};
+
+class SporaliaEditor : public juce::AudioProcessorEditor,
+                       private juce::Timer
+{
+public:
+    explicit SporaliaEditor (SporaliaProcessor&);
+    ~SporaliaEditor() override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    using SliderAttach = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using ButtonAttach = juce::AudioProcessorValueTreeState::ButtonAttachment;
+
+    struct Knob
+    {
+        juce::Slider slider;
+        juce::Label  caption;
+        std::unique_ptr<SliderAttach> attach;
+    };
+
+    void timerCallback() override;
+
+    Knob& addKnob (const juce::String& paramID, const juce::String& caption,
+                   juce::Slider::SliderStyle style, const juce::String& suffix);
+
+    void openFileChooser();
+    void toggleSleep();
+
+    SporaliaProcessor& proc;
+    SporeLookAndFeel lnf;
+
+    std::vector<std::unique_ptr<Knob>> macroKnobs;   // bottom row
+    std::vector<std::unique_ptr<Knob>> envKnobs;     // grain envelope row
+    std::unique_ptr<Knob> position, length, pitch, jitter, rootNote;
+
+    juce::TextButton loadButton { "load sample" };
+    juce::TextButton reverseButton { "direction" };
+    juce::TextButton gateButton { "midi gate" };
+    juce::Label voiceLabel;
+    juce::Label fileLabel, titleLabel, subtitleLabel, presetLabel, footerLabel;
+
+    std::unique_ptr<ButtonAttach> reverseAttach, gateAttach;
+
+    SporeField field;
+    WaveStrip  strip;
+    ToolColumn tools;
+
+    std::unique_ptr<juce::FileChooser> chooser;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SporaliaEditor)
+};

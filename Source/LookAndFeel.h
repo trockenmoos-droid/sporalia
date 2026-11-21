@@ -1,0 +1,37 @@
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace spore
+{
+    const juce::Colour bg        { 0xff0a0d08 };
+    const juce::Colour panel     { 0xff11150e };
+    const juce::Colour line      { 0xff2a3323 };
+    const juce::Colour text      { 0xffd9e3c8 };
+    const juce::Colour dim       { 0xff7d8a6b };
+    const juce::Colour accent    { 0xffb9d94a };
+    const juce::Colour accentSft { 0x66b9d94a };
+}
+
+/** Thin, sporey rotary + slider styling: no chunky fills, just rings,
+    a bright indicator dot and a scatter of particles around the arc. */
+class SporeLookAndFeel : public juce::LookAndFeel_V4
+{
+public:
+    SporeLookAndFeel();
+
+    void drawRotarySlider (juce::Graphics&, int x, int y, int width, int height,
+                           float sliderPos, float startAngle, float endAngle,
+                           juce::Slider&) override;
+
+    void drawLinearSlider (juce::Graphics&, int x, int y, int width, int height,
+                           float sliderPos, float minPos, float maxPos,
+                           juce::Slider::SliderStyle, juce::Slider&) override;
+
+    void drawButtonBackground (juce::Graphics&, juce::Button&,
+                               const juce::Colour& backgroundColour,
+                               bool shouldDrawButtonAsHighlighted,
+                               bool shouldDrawButtonAsDown) override;
+
+private:
+    juce::Random particleRng;
+};
