@@ -303,8 +303,18 @@ void GranularEngine::process (juce::AudioBuffer<float>& output)
                     continue;
                 }
 
-                ++liveVoices;
                 v.envNow = v.adsr.getNextSample();
+
+                // A held voice whose envelope has decayed to nothing — a
+                // percussive patch with no sustain — is silent but still
+                // allocated. It must not count toward the voice scaling
+                // below, or every later note is attenuated by a note that
+                // can no longer be heard, and it is not worth spawning
+                // grains that will be multiplied by zero.
+                if (v.envNow < 1.0e-4f)
+                    continue;
+
+                ++liveVoices;
 
                 if (v.samplesToNext <= 0.0)
                 {

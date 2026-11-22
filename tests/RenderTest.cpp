@@ -433,6 +433,118 @@ int main (int argc, char** argv)
         check (hitSpread < 14.0f, "decaying presets within 14 dB of each other");
     }
 
+    // --- 6b2. why do repeated frozen hits differ? ------------------------
+    {
+        std::printf ("\n--- frozen hit consistency (spore kick) ---\n");
+        const auto& bank = sporalia::factoryPresets();
+        int idx = -1;
+        for (size_t i = 0; i < bank.size(); ++i)
+            if (juce::String (bank[i].name) == "spore kick") { idx = (int) i; break; }
+
+        if (idx >= 0)
+        {
+            SporaliaProcessor pp;
+            pp.prepareToPlay (sr, blockSize);
+            pp.setCurrentProgram (idx);
+            const int root = bank[(size_t) idx].rootNote;
+
+            // Same note, same velocity, repeated. Any variation is the
+            // engine's own randomness, not the pattern.
+            std::vector<float> peaks;
+            for (int rep = 0; rep < 8; ++rep)
+            {
+                auto b = render (pp, sr, blockSize, 0.4, [root] (juce::MidiBuffer& m, int pos)
+                {
+                    if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, root, 0.9f), 0);
+                    if (pos <= 9600 && pos + 512 > 9600)
+                        m.addEvent (juce::MidiMessage::noteOff (1, root), 9600 - pos);
+                });
+                peaks.push_back (analyse (b).peak);
+            }
+
+            float lo = peaks[0], hi = peaks[0];
+            for (auto v : peaks) { lo = juce::jmin (lo, v); hi = juce::jmax (hi, v); }
+            std::printf ("   peaks:");
+            for (auto v : peaks) std::printf (" %.3f", v);
+            std::printf ("\n   variation %.1f dB\n", 20.0f * std::log10 (hi / juce::jmax (1.0e-6f, lo)));
+
+            check (20.0f * std::log10 (hi / juce::jmax (1.0e-6f, lo)) < 3.0f,
+                   "repeated frozen hits are consistent within 3 dB");
+        }
+    }
+
+    // --- 6c. one audible demo per category -------------------------------
+    {
+        struct Demo { const char* preset; const char* file; };
+        const Demo demos[] = {
+            { "spore kick",   "demo-drums" },
+            { "root bass",    "demo-bass" },
+            { "moss blanket", "demo-pads" },
+            { "glass bells",  "demo-keys" },
+            { "twig scatter", "demo-percussion" },
+            { "bog hum",      "demo-drones" },
+            { "reverse bloom","demo-fx" },
+        };
+
+        const auto& bank = sporalia::factoryPresets();
+
+        for (const auto& d : demos)
+        {
+            int idx = -1;
+            for (size_t i = 0; i < bank.size(); ++i)
+                if (juce::String (bank[i].name) == d.preset) { idx = (int) i; break; }
+            if (idx < 0) continue;
+
+            const auto& pr = bank[(size_t) idx];
+            SporaliaProcessor pp;
+            pp.prepareToPlay (sr, blockSize);
+            pp.setCurrentProgram (idx);
+
+            const juce::String cat (pr.category);
+            const bool rhythmic = (cat == "Drums" || cat == "Percussion");
+            const int root = pr.rootNote;
+
+            auto b = render (pp, sr, blockSize, 8.0,
+                             [&pr, rhythmic, root, sr] (juce::MidiBuffer& m, int pos)
+            {
+                if (! pr.midiGated) return;
+
+                const double beat = sr * 0.4;   // 150 bpm
+                static const int scale[] = { 0, 3, 5, 7, 10, 12 };
+
+                // One note number per step, computed once, so the note-off
+                // always refers to the note that was actually started.
+                auto noteFor = [rhythmic, root] (int k)
+                {
+                    return rhythmic ? root + (k % 4 == 0 ? 0 : (k % 3))
+                                    : root + scale[(k / 3) % 6];
+                };
+
+                for (int k = 0; k < 20; ++k)
+                {
+                    const int on  = (int) (k * beat);
+                    const int off = on + (int) (rhythmic ? beat * 0.5 : beat * 2.6);
+                    const int n   = noteFor (k);
+
+                    if (on >= pos && on < pos + 512)
+                        m.addEvent (juce::MidiMessage::noteOn (1, n, 0.85f), on - pos);
+
+                    if (off >= pos && off < pos + 512)
+                        m.addEvent (juce::MidiMessage::noteOff (1, n), off - pos);
+                }
+            });
+
+            // First hit in isolation, for comparison with the pattern as a
+            // whole: if they differ, the pattern itself is the problem.
+            juce::AudioBuffer<float> firstHit (2, (int) (sr * 0.3));
+            for (int ch = 0; ch < 2; ++ch)
+                firstHit.copyFrom (ch, 0, b, ch, 0, firstHit.getNumSamples());
+
+            std::printf ("   wrote %-16s %-14s whole %.3f   first hit %.3f\n",
+                         d.file, d.preset, analyse (b).peak, analyse (firstHit).peak);
+        }
+    }
+
     // --- 7. GUI snapshot ---------------------------------------------------
     {
         if (auto* ed = proc.createEditorIfNeeded())

@@ -20,10 +20,10 @@ const std::vector<Preset>& factoryPresets()
     {
         // name                 category      pos    len   pitch  dens   size  pvar  scat  shape   fb  strch  mix   jit  drift   A      D     S     R    root  rev   frz   gate
         // ---- DRUMS: frozen playhead so every hit reads from the same spot ----
-        { "spore kick",        "Drums",      0.08f, 0.35f, -14.0f, 0.88f,  30.f, 0.5f, 0.10f,0.05f,0.00f, 0.0f, 1.00f,0.05f,0.00f,   0.5f,  70.f, -60.f, 0.06f,  36, false, true,  true },
-        { "wet thud",          "Drums",      0.15f, 0.50f,  -9.0f, 0.80f,  45.f, 1.0f, 0.20f,0.18f,0.15f, 0.0f, 1.00f,0.10f,0.00f,   1.0f, 110.f, -60.f, 0.12f,  38, false, true,  true },
-        { "bark snap",         "Drums",      0.30f, 0.30f,   2.0f, 0.90f,  14.f, 3.0f, 0.35f,0.08f,0.10f, 0.0f, 1.00f,0.30f,0.00f,   0.5f,  50.f, -60.f, 0.09f,  40, false, true,  true },
-        { "stone tap",         "Drums",      0.52f, 0.25f,   7.0f, 0.85f,   9.f, 1.5f, 0.25f,0.03f,0.05f, 0.0f, 1.00f,0.15f,0.00f,   0.5f,  35.f, -60.f, 0.05f,  42, false, true,  true },
+        { "spore kick",        "Drums",      0.08f, 0.35f, -14.0f, 0.88f,  30.f, 0.2f, 0.03f,0.05f,0.00f, 0.0f, 1.00f,0.00f,0.00f,   0.5f,  70.f, -60.f, 0.06f,  36, false, true,  true },
+        { "wet thud",          "Drums",      0.15f, 0.50f,  -9.0f, 0.80f,  45.f, 0.4f, 0.06f,0.18f,0.15f, 0.0f, 1.00f,0.02f,0.00f,   1.0f, 110.f, -60.f, 0.12f,  38, false, true,  true },
+        { "bark snap",         "Drums",      0.30f, 0.30f,   2.0f, 0.90f,  14.f, 1.2f, 0.12f,0.08f,0.10f, 0.0f, 1.00f,0.06f,0.00f,   0.5f,  50.f, -60.f, 0.09f,  40, false, true,  true },
+        { "stone tap",         "Drums",      0.52f, 0.25f,   7.0f, 0.85f,   9.f, 0.6f, 0.08f,0.03f,0.05f, 0.0f, 1.00f,0.04f,0.00f,   0.5f,  35.f, -60.f, 0.05f,  42, false, true,  true },
 
         // ---- BASS: big grains, tight pitch, low scatter so it stays centred ----
         { "root bass",         "Bass",       0.10f, 1.20f, -12.0f, 0.92f, 120.f, 0.2f, 0.08f,0.50f,0.08f, 0.35f,1.00f,0.05f,0.03f,   4.0f, 300.f,  -2.0f, 0.25f,  36, false, false, true },

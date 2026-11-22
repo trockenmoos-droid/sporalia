@@ -111,7 +111,19 @@ be quiet a second later — its loudness lives in the attack. Splitting on the
 sustain parameter rather than on category keeps that honest. The bank sits
 within about 9 dB (sustaining) and 6 dB (decaying).
 
-Getting that measurement wrong the first time reported a 28 dB spread and
+### A real bug the audit found
+
+Repeating the same frozen drum hit gave peaks varying by 3.6 dB, which a drum
+preset must not do. Part was randomness (scatter, jitter and pitch variance
+are now near zero on the drum presets), but part was an engine defect:
+
+A voice whose envelope has decayed to nothing — a percussive patch with no
+sustain, still held — stayed allocated and still counted toward the voice
+scaling, so every later note was attenuated by notes that could no longer be
+heard. Held chords and sustain-pedal use would have quietly lost level. Such
+voices are now skipped for both scaling and grain spawning.
+
+Getting the level measurement wrong the first time reported a 28 dB spread and
 three "too quiet" pads, which were really just being measured mid-attack:
 the test held notes for 0.5 s while "slow bloom" takes 1.4 s to open.
 
