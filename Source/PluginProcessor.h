@@ -35,6 +35,13 @@ public:
     /** Loads a sample from disk into the engine. Safe to call from the UI. */
     bool loadSampleFile (const juce::File& file);
 
+    /** Installs the generated startup texture, so the plugin sounds without
+        a file being picked first. Also used to get back to it. */
+    void loadDefaultTexture();
+
+    /** True while the generated texture is loaded rather than a user file. */
+    bool isUsingDefaultTexture() const noexcept { return usingDefault; }
+
     juce::AudioProcessorValueTreeState apvts;
     GranularEngine engine;
 
@@ -47,7 +54,8 @@ private:
 
     juce::AudioFormatManager formatManager;
     juce::AudioBuffer<float> displayBuffer;
-    juce::String loadedFileName { "no sample loaded" };
+    juce::String loadedFileName;
+    bool usingDefault = true;
     juce::dsp::Limiter<float> limiter;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SporaliaProcessor)

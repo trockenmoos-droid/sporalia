@@ -339,6 +339,9 @@ SporaliaEditor::SporaliaEditor (SporaliaProcessor& p)
     loadButton.onClick = [this] { openFileChooser(); };
     addAndMakeVisible (loadButton);
 
+    // Right-click the load button to drop back to the generated texture.
+    loadButton.setTooltip ("Click to load a sample. Right-click to return to the generated texture.");
+
     reverseButton.setClickingTogglesState (true);
     addAndMakeVisible (reverseButton);
     reverseAttach = std::make_unique<ButtonAttach> (proc.apvts, "reverse", reverseButton);
@@ -447,6 +450,15 @@ SporaliaEditor::Knob& SporaliaEditor::addKnob (const juce::String& paramID,
 
 void SporaliaEditor::openFileChooser()
 {
+    if (juce::ModifierKeys::getCurrentModifiers().isPopupMenu())
+    {
+        proc.loadDefaultTexture();
+        fileLabel.setText (proc.getLoadedFileName(), juce::dontSendNotification);
+        strip.rebuild();
+        strip.repaint();
+        return;
+    }
+
     chooser = std::make_unique<juce::FileChooser> ("Load a sample",
                                                    juce::File{}, "*.wav;*.aif;*.aiff;*.flac;*.mp3");
 

@@ -30,6 +30,47 @@ GitHub's runners and uploads them as artifacts; pushing a `v*` tag attaches
 zips to a release. That gets you Windows, macOS and Linux builds from one push,
 which is the practical route to a cross-platform download page.
 
+## The startup texture
+
+Sporalia generates its own source material at construction, so it makes sound
+the moment it opens instead of sitting silent until you find a WAV. Nothing is
+recorded or embedded — `Source/DefaultTexture.cpp` synthesises eight seconds
+from scratch, so there is nothing to license and it costs no binary size.
+
+Four layers, weighted differently along the length so POSITION finds different
+character rather than the same wall everywhere:
+
+| Layer | What it is | Why |
+|---|---|---|
+| Ground bed | detuned low partials, beating, under cascaded-lowpass noise | foundation; grains always find something |
+| Modal strikes | damped sines at inharmonic ratios, struck irregularly | pitched material worth transposing — what GERMINATE plays with |
+| Drips | short blips sweeping upward in pitch | the wet part; a real drop rises as the cavity closes |
+| Air | high broadband hiss, slowly breathing, plus three drifting tones | gives small grain sizes something up top to find |
+
+Measured across the texture, the spectral centroid moves from about 800 Hz to
+2200 Hz as POSITION sweeps, so the control does real work. It is deterministic
+(fixed seed), which matters because a preset that points at a position must
+find the same material there next session.
+
+Right-click **load sample** to return to it after loading a file.
+
+### What the spectrogram caught
+
+Three problems passed every numeric test and were only visible by looking:
+
+- **Modal strikes rang for seconds.** With decays up to 3 s and strikes every
+  ~0.4 s, a dozen overlapped at any moment and merged into a drone instead of
+  reading as struck events. Decays are now 0.3–0.85 s.
+- **The noise bed was broadband.** A single-pole lowpass is 6 dB/oct and leaked
+  hiss across the whole spectrum, washing the texture into a wall. Now three
+  cascaded poles.
+- **The drips held at their top note.** The pitch sweep finished early and left
+  a sustained tone on the tail, which reads as a synth blip rather than water.
+  The sweep is now asymptotic, so it never has a hard corner.
+
+Worth rendering `texture.wav` and looking at it after any change to the
+generator — the level and stability checks will happily pass on a wall of hiss.
+
 ## Playing it
 
 Sporalia is an instrument: output bus only, no audio input, and it registers

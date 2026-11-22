@@ -60,6 +60,7 @@ target_sources(Sporalia PRIVATE
     Source/GranularEngine.cpp
     Source/LookAndFeel.cpp
     Source/ToolColumn.cpp
+    Source/DefaultTexture.cpp
 )
 
 target_compile_definitions(Sporalia PUBLIC
@@ -97,6 +98,7 @@ if(SPORALIA_BUILD_TESTS)
         Source/GranularEngine.cpp
         Source/LookAndFeel.cpp
         Source/ToolColumn.cpp
+        Source/DefaultTexture.cpp
     )
     target_compile_definitions(SporaliaRender PRIVATE
         JUCE_WEB_BROWSER=0

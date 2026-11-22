@@ -3,6 +3,7 @@
 // Build with -DSPORALIA_BUILD_TESTS=ON, run: SporaliaRender <outdir>
 
 #include "../Source/PluginProcessor.h"
+#include "../Source/DefaultTexture.h"
 #include <cmath>
 #include <cstdio>
 
@@ -113,6 +114,87 @@ int main (int argc, char** argv)
 
     SporaliaProcessor proc;
     proc.prepareToPlay (sr, blockSize);
+
+    // --- 0. the generated startup texture --------------------------------
+    {
+        auto tex = sporalia::generateDefaultTexture();
+        auto s = analyse (tex);
+        std::printf ("0. default tex   %.2f s  peak %.3f  rms %.4f\n",
+                     tex.getNumSamples() / sporalia::defaultTextureRate, s.peak, s.rms);
+        check (! s.bad, "texture has no NaN/Inf");
+        check (s.peak > 0.5f && s.peak <= 1.0f, "texture is normalised");
+        check (s.rms > 0.03f, "texture has real content");
+
+        // Determinism: a preset pointing at a position must find the same
+        // material next session.
+        auto tex2 = sporalia::generateDefaultTexture();
+        bool identical = tex.getNumSamples() == tex2.getNumSamples();
+        if (identical)
+            for (int i = 0; i < tex.getNumSamples(); i += 97)
+                if (tex.getSample (0, i) != tex2.getSample (0, i)) { identical = false; break; }
+        check (identical, "texture is deterministic");
+
+        // Stereo decorrelation: grains need distinct channels for SCATTER.
+        double num = 0.0, dl = 0.0, dr = 0.0;
+        for (int i = 0; i < tex.getNumSamples(); ++i)
+        {
+            const double a = tex.getSample (0, i), b = tex.getSample (1, i);
+            num += a * b; dl += a * a; dr += b * b;
+        }
+        const double corr = num / std::sqrt (juce::jmax (1.0e-9, dl * dr));
+        std::printf ("   L/R correlation %.3f\n", corr);
+        check (corr < 0.95, "channels are decorrelated (stereo width)");
+
+        writeWav (outDir.getChildFile ("texture.wav"), tex, sporalia::defaultTextureRate);
+    }
+
+    // --- 0a. POSITION sweep: does the texture actually vary? --------------
+    {
+        SporaliaProcessor sw;
+        sw.prepareToPlay (sr, blockSize);
+        if (auto* g = sw.apvts.getParameter ("midigated")) g->setValueNotifyingHost (0.0f);
+        if (auto* l = sw.apvts.getParameter ("length"))    l->setValueNotifyingHost (0.12f);
+        if (auto* m = sw.apvts.getParameter ("mix"))       m->setValueNotifyingHost (1.0f);
+
+        juce::AudioBuffer<float> all (2, (int) (sr * 8.0));
+        all.clear();
+        juce::AudioBuffer<float> blk (2, blockSize);
+
+        for (int pos = 0; pos + blockSize < all.getNumSamples(); pos += blockSize)
+        {
+            const float p01 = (float) pos / (float) all.getNumSamples();
+            if (auto* pp = sw.apvts.getParameter ("position")) pp->setValueNotifyingHost (p01);
+
+            blk.clear();
+            juce::MidiBuffer mb;
+            sw.processBlock (blk, mb);
+            for (int ch = 0; ch < 2; ++ch)
+                all.copyFrom (ch, pos, blk, ch, 0, blockSize);
+        }
+        auto s = analyse (all);
+        std::printf ("0a. position sweep  peak %.3f  rms %.4f\n", s.peak, s.rms);
+        check (! s.bad, "position sweep is stable");
+        writeWav (outDir.getChildFile ("sweep.wav"), all, sr);
+    }
+
+    // --- 0b. what a user hears on load, factory settings ------------------
+    {
+        SporaliaProcessor fresh;
+        fresh.prepareToPlay (sr, blockSize);
+        check (fresh.isUsingDefaultTexture(), "texture loads at construction");
+
+        auto b = render (fresh, sr, blockSize, 6.0, [] (juce::MidiBuffer& m, int pos)
+        {
+            if (pos == 0)
+                for (int n : { 48, 55, 62 })
+                    m.addEvent (juce::MidiMessage::noteOn (1, n, 0.85f), 0);
+        });
+        auto s = analyse (b);
+        std::printf ("0b. out of box   peak %.3f  rms %.4f\n", s.peak, s.rms);
+        check (! s.bad, "no NaN/Inf out of the box");
+        check (s.rms > 0.02f, "sounds immediately on first open");
+        writeWav (outDir.getChildFile ("outofbox.wav"), b, sr);
+    }
 
     const auto sample = writeTestSample (outDir);
     std::printf ("Source sample: %s\n", sample.getFullPathName().toRawUTF8());

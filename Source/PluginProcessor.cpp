@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "DefaultTexture.h"
 
 using APVTS = juce::AudioProcessorValueTreeState;
 
@@ -112,6 +113,23 @@ SporaliaProcessor::SporaliaProcessor()
       apvts (*this, nullptr, "SPORALIA", createLayout())
 {
     formatManager.registerBasicFormats();
+
+    // Load the generated texture straight away: an instrument that is silent
+    // until you find a WAV makes a poor first impression.
+    loadDefaultTexture();
+}
+
+void SporaliaProcessor::loadDefaultTexture()
+{
+    auto texture = sporalia::generateDefaultTexture();
+
+    displayBuffer.makeCopyOf (texture);
+    loadedFileName = sporalia::defaultTextureName();
+    usingDefault   = true;
+
+    suspendProcessing (true);
+    engine.setSource (std::move (texture), sporalia::defaultTextureRate);
+    suspendProcessing (false);
 }
 
 bool SporaliaProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -241,6 +259,7 @@ bool SporaliaProcessor::loadSampleFile (const juce::File& file)
 
     displayBuffer.makeCopyOf (loaded);
     loadedFileName = file.getFileName();
+    usingDefault   = false;
 
     suspendProcessing (true);
     engine.setSource (std::move (loaded), reader->sampleRate);
