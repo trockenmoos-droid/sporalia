@@ -534,6 +534,8 @@ int main (int argc, char** argv)
                 }
             });
 
+            writeWav (outDir.getChildFile (juce::String (d.file) + ".wav"), b, sr);
+
             // First hit in isolation, for comparison with the pattern as a
             // whole: if they differ, the pattern itself is the problem.
             juce::AudioBuffer<float> firstHit (2, (int) (sr * 0.3));
