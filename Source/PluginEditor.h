@@ -3,6 +3,7 @@
 #include "LookAndFeel.h"
 #include "ToolColumn.h"
 #include "Tools.h"
+#include "Presets.h"
 
 /** A single spore particle drifting in the central display. */
 struct Spore
@@ -100,6 +101,11 @@ private:
     void openFileChooser();
     void toggleSleep();
 
+    void showPresetMenu();
+    void stepPreset (int delta);
+    void refreshPresetName();
+    void updatePresetEditedMark();
+
     SporaliaProcessor& proc;
     SporeLookAndFeel lnf;
 
@@ -108,6 +114,10 @@ private:
     std::unique_ptr<Knob> position, length, pitch, jitter, rootNote;
 
     juce::TextButton loadButton { "load sample" };
+    juce::TextButton prevPresetButton { "<" }, nextPresetButton { ">" };
+    juce::TextButton presetButton;
+    int  lastPresetCount = -1;
+    bool showingEdited = false;
     juce::TextButton reverseButton { "direction" };
     juce::TextButton gateButton { "midi gate" };
     juce::Label voiceLabel;

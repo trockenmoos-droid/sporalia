@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "DefaultTexture.h"
+#include "Presets.h"
 
 using APVTS = juce::AudioProcessorValueTreeState;
 
@@ -268,18 +269,61 @@ bool SporaliaProcessor::loadSampleFile (const juce::File& file)
     return true;
 }
 
+int SporaliaProcessor::getNumPrograms()
+{
+    return (int) sporalia::factoryPresets().size();
+}
+
+const juce::String SporaliaProcessor::getProgramName (int index)
+{
+    const auto& bank = sporalia::factoryPresets();
+    if (juce::isPositiveAndBelow (index, (int) bank.size()))
+        return bank[(size_t) index].name;
+    return {};
+}
+
+void SporaliaProcessor::setCurrentProgram (int index)
+{
+    const auto& bank = sporalia::factoryPresets();
+    if (! juce::isPositiveAndBelow (index, (int) bank.size()))
+        return;
+
+    currentProgram = index;
+    sporalia::applyPreset (apvts, bank[(size_t) index]);
+
+    // Frozen presets read from a fixed spot; park the playhead there so the
+    // same preset gives the same sound every time it is recalled.
+    engine.resetPlayhead();
+
+    presetChangeCount.fetch_add (1);
+    updateHostDisplay();
+}
+
 void SporaliaProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    if (auto state = apvts.copyState(); state.isValid())
-        if (auto xml = state.createXml())
-            copyXmlToBinary (*xml, destData);
+    auto state = apvts.copyState();
+    if (! state.isValid())
+        return;
+
+    // Remember which preset was showing, so the browser does not come back
+    // reading the wrong name after a session reload.
+    state.setProperty ("currentProgram", currentProgram, nullptr);
+
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, destData);
 }
 
 void SporaliaProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    if (auto xml = getXmlFromBinary (data, sizeInBytes))
-        if (xml->hasTagName (apvts.state.getType()))
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return;
+
+    auto tree = juce::ValueTree::fromXml (*xml);
+    apvts.replaceState (tree);
+
+    currentProgram = (int) tree.getProperty ("currentProgram", currentProgram);
+    presetChangeCount.fetch_add (1);
 }
 
 juce::AudioProcessorEditor* SporaliaProcessor::createEditor()

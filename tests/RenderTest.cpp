@@ -4,6 +4,7 @@
 
 #include "../Source/PluginProcessor.h"
 #include "../Source/DefaultTexture.h"
+#include "../Source/Presets.h"
 #include <cmath>
 #include <cstdio>
 
@@ -324,6 +325,112 @@ int main (int argc, char** argv)
         check (! s.bad, "no NaN/Inf");
         check (s.rms > 0.005f, "drone sounds with no MIDI");
         writeWav (outDir.getChildFile ("drone.wav"), b, sr);
+    }
+
+    // --- 6b. factory preset audit ----------------------------------------
+    //
+    // Every preset is rendered and measured. A preset table compiles whatever
+    // numbers are in it; only rendering says whether the sounds work.
+    {
+        std::printf ("\n--- factory presets ---\n");
+        std::printf ("%-20s %-11s %7s %8s %8s  %s\n",
+                     "name", "category", "peak", "level", "tail", "notes");
+
+        const auto& bank = sporalia::factoryPresets();
+        std::vector<float> sustained, hits;
+        int quiet = 0, loud = 0, badTail = 0, leaky = 0;
+
+        for (size_t i = 0; i < bank.size(); ++i)
+        {
+            const auto& pr = bank[i];
+
+            SporaliaProcessor pp;
+            pp.prepareToPlay (sr, blockSize);
+            pp.setCurrentProgram ((int) i);
+
+            const bool gated = pr.midiGated;
+
+            float idlePeak = 0.0f;
+            if (gated)
+            {
+                auto idle = render (pp, sr, blockSize, 0.5, nullptr);
+                idlePeak = analyse (idle).peak;
+            }
+
+            // Hold for 2 s, then 3 s of tail. A shorter hold measures slow
+            // pads mid-attack and reports them as quiet.
+            const int offAt = (int) (sr * 2.0);
+            auto b = render (pp, sr, blockSize, 5.0, [gated, &pr, offAt] (juce::MidiBuffer& m, int pos)
+            {
+                if (! gated) return;
+                if (pos == 0)
+                    m.addEvent (juce::MidiMessage::noteOn (1, pr.rootNote, 0.9f), 0);
+                else if (pos <= offAt && pos + 512 > offAt)
+                    m.addEvent (juce::MidiMessage::noteOff (1, pr.rootNote), offAt - pos);
+            });
+
+            auto st = analyse (b);
+
+            auto windowRms = [&b] (double sr2, double from, double to)
+            {
+                const int a = juce::jlimit (0, b.getNumSamples() - 1, (int) (sr2 * from));
+                const int z = juce::jlimit (a + 1, b.getNumSamples(), (int) (sr2 * to));
+                juce::AudioBuffer<float> w (2, z - a);
+                for (int ch = 0; ch < 2; ++ch)
+                    w.copyFrom (ch, 0, b, ch, a, z - a);
+                return analyse (w).rms;
+            };
+
+            const juce::String cat (pr.category);
+
+            // Judge a preset by how it is built, not by its category name.
+            // A sound with a sustain pedestal lives at its sustain level, so
+            // that is what to measure; one that decays is as loud as its
+            // attack, and measuring it a second later just reports the decay.
+            const bool decays = pr.sustainDb < -10.0f;
+
+            // Sustained sounds are judged on level while the note is held;
+            // one-shots on peak, since their RMS is mostly the silence after.
+            const float body = windowRms (sr, 1.0, 2.0);
+            const float tail = windowRms (sr, 4.0, 5.0);
+            const float ratio = tail / juce::jmax (1.0e-6f, windowRms (sr, 0.0, 0.5));
+
+            juce::String notes;
+            if (st.bad)                       notes += "NaN! ";
+            if (st.peak < 0.02f)            { notes += "SILENT "; ++quiet; }
+            if (st.peak >= 0.999f)          { notes += "pinned "; ++loud; }
+            if (gated && idlePeak > 0.002f) { notes += "LEAKS "; ++leaky; }
+            if (cat == "Drums" && ratio > 0.12f) { notes += "RINGS "; ++badTail; }
+
+            if (decays) hits.push_back (st.peak);
+            else if (st.peak >= 0.02f) sustained.push_back (body);
+
+            std::printf ("%-20s %-11s %7.3f %8.4f %8.3f  %s\n",
+                         pr.name, pr.category, st.peak, decays ? st.peak : body,
+                         ratio, notes.toRawUTF8());
+
+            check (! st.bad, (juce::String (pr.name) + ": finite").toRawUTF8());
+        }
+
+        auto spreadDb = [] (std::vector<float> v)
+        {
+            if (v.size() < 2) return 0.0f;
+            std::sort (v.begin(), v.end());
+            return 20.0f * std::log10 (v.back() / juce::jmax (1.0e-6f, v.front()));
+        };
+
+        const float susSpread = spreadDb (sustained);
+        const float hitSpread = spreadDb (hits);
+        std::printf ("\nsustaining presets %.1f dB spread (by sustain level)\n"
+                     "decaying presets   %.1f dB spread (by peak)\n",
+                     susSpread, hitSpread);
+
+        check (quiet == 0,   "no silent presets");
+        check (leaky == 0,   "no gated preset leaks before note-on");
+        check (badTail == 0, "drum presets are percussive");
+        check (loud == 0,    "no preset pinned against the limiter");
+        check (susSpread < 14.0f, "sustaining presets within 14 dB of each other");
+        check (hitSpread < 14.0f, "decaying presets within 14 dB of each other");
     }
 
     // --- 7. GUI snapshot ---------------------------------------------------

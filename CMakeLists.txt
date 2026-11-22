@@ -61,6 +61,7 @@ target_sources(Sporalia PRIVATE
     Source/LookAndFeel.cpp
     Source/ToolColumn.cpp
     Source/DefaultTexture.cpp
+    Source/Presets.cpp
 )
 
 target_compile_definitions(Sporalia PUBLIC
@@ -99,6 +100,7 @@ if(SPORALIA_BUILD_TESTS)
         Source/LookAndFeel.cpp
         Source/ToolColumn.cpp
         Source/DefaultTexture.cpp
+        Source/Presets.cpp
     )
     target_compile_definitions(SporaliaRender PRIVATE
         JUCE_WEB_BROWSER=0

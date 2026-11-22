@@ -70,11 +70,41 @@ void SporeLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int wi
     g.fillEllipse (sliderPos - 4.0f, cy - 4.0f, 8.0f, 8.0f);
 }
 
+void SporeLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b,
+                                       bool highlighted, bool)
+{
+    const bool flat = b.getComponentID() == flatId;
+
+    g.setColour (b.getToggleState() ? spore::accent
+               : highlighted        ? spore::text
+                                    : spore::text.withAlpha (flat ? 0.85f : 0.7f));
+
+    g.setFont (juce::Font (juce::FontOptions { flat ? 14.0f : 12.0f })
+                   .withExtraKerningFactor (flat ? 0.22f : 0.08f));
+
+    g.drawText (b.getButtonText(), b.getLocalBounds(),
+                juce::Justification::centred, false);
+}
+
 void SporeLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b,
                                              const juce::Colour&,
                                              bool highlighted, bool down)
 {
     auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+
+    if (b.getComponentID() == flatId)
+    {
+        // Text on the background: only a faint underline on hover, so the
+        // header stays as quiet as it is in the design.
+        if (highlighted || down)
+        {
+            g.setColour (spore::accent.withAlpha (0.45f));
+            g.drawLine (r.getX() + 6.0f, r.getBottom() - 3.0f,
+                        r.getRight() - 6.0f, r.getBottom() - 3.0f, 1.0f);
+        }
+        return;
+    }
+
     g.setColour (b.getToggleState() ? spore::accentSft : spore::panel);
     g.fillRoundedRectangle (r, 2.0f);
     g.setColour (highlighted || down ? spore::accent : spore::line);

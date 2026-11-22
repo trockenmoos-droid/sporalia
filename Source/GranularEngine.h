@@ -52,6 +52,11 @@ public:
     void noteOff (int midiNote);
     void allNotesOff();
 
+    /** Parks the playhead so the next block starts at the region start.
+        Frozen presets would otherwise read from wherever the playhead
+        happened to stop, and would not sound the same twice. */
+    void resetPlayhead() noexcept { playheadPark = true; }
+
     void process (juce::AudioBuffer<float>& output);
 
     float getPlayheadNormalised() const noexcept { return playheadDisplay.load(); }
@@ -113,6 +118,7 @@ private:
     double driftTarget    = 0.0;
     int    driftCountdown = 0;
     double driftRegion    = 0.0;
+    bool   playheadPark   = false;
 
     juce::AudioBuffer<float> wetBuffer;
     juce::AudioBuffer<float> feedbackBuffer;

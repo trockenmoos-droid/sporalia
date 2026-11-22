@@ -23,10 +23,10 @@ public:
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 4.0; }
 
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return "forest floor drift"; }
+    int getNumPrograms() override;
+    int getCurrentProgram() override { return currentProgram; }
+    void setCurrentProgram (int index) override;
+    const juce::String getProgramName (int index) override;
     void changeProgramName (int, const juce::String&) override {}
 
     void getStateInformation (juce::MemoryBlock&) override;
@@ -42,6 +42,10 @@ public:
     /** True while the generated texture is loaded rather than a user file. */
     bool isUsingDefaultTexture() const noexcept { return usingDefault; }
 
+    /** Bumped every time a preset is applied, so the editor can notice a
+        change made by the host or by another window without polling values. */
+    int getPresetChangeCount() const noexcept { return presetChangeCount.load(); }
+
     juce::AudioProcessorValueTreeState apvts;
     GranularEngine engine;
 
@@ -56,6 +60,8 @@ private:
     juce::AudioBuffer<float> displayBuffer;
     juce::String loadedFileName;
     bool usingDefault = true;
+    int  currentProgram = 8;   // "forest floor drift": the factory defaults
+    std::atomic<int> presetChangeCount { 0 };
     juce::dsp::Limiter<float> limiter;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SporaliaProcessor)

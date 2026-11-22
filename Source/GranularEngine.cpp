@@ -36,6 +36,7 @@ void GranularEngine::reset()
     playhead       = 0.0;
     samplesToNext  = 0.0;
     feedbackWrite  = 0;
+    playheadPark   = false;
     driftValue     = 0.0;
     driftTarget    = 0.0;
     driftCountdown = 0;
@@ -261,6 +262,12 @@ void GranularEngine::process (juce::AudioBuffer<float>& output)
 
     const int    driftPeriod = juce::jmax (1, (int) (sampleRate * 0.25));
     const double driftSlew   = 1.0 / (double) driftPeriod;
+
+    if (playheadPark)
+    {
+        playhead = regionStart;
+        playheadPark = false;
+    }
 
     const double playheadInc = params.freeze ? 0.0
                                              : (double) params.stretch * (sourceRate / sampleRate);

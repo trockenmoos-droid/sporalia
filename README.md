@@ -71,6 +71,50 @@ Three problems passed every numeric test and were only visible by looking:
 Worth rendering `texture.wav` and looking at it after any change to the
 generator — the level and stability checks will happily pass on a wall of hiss.
 
+## Presets
+
+Thirty factory presets in seven categories: Drums, Bass, Pads, Keys,
+Percussion, Drones and FX. Browse with the arrows in the header, or click the
+name for a menu grouped by category. They are also exposed as host programs,
+so Ableton and friends show the bank in their own preset list.
+
+Because the startup texture is deterministic, presets are **composed against
+specific zones of it**:
+
+| Position | What is there | Used by |
+|---|---|---|
+| 0.00–0.20 | low bed, dense and dark | kicks, bass |
+| 0.20–0.45 | modal strikes, pitched | keys, wood, bells |
+| 0.45–0.70 | drips and midrange air | percussion, FX |
+| 0.70–1.00 | shimmer and high air | pads, shine |
+
+They still work on your own sample — position is normalised — they just stop
+being composed for what is underneath.
+
+Two details worth knowing:
+
+- **Drum presets freeze the playhead.** With SLEEP on and a short region, every
+  hit reads from the same spot, so a kick is the same kick twice. Loading a
+  preset parks the playhead at its stored position to make that reproducible.
+- **OUTPUT is never changed by a preset.** It is your level trim, not part of
+  the sound; resetting it on every preset change would be hostile.
+
+Turning any knob marks the name with `*`, so the header never claims a preset
+for a sound you have since edited.
+
+### Level matching
+
+The audit renders every preset and compares levels, but it compares like with
+like: a sound with a sustain pedestal is judged at its sustain level, and one
+that decays is judged on its peak, because a bell with −18 dB sustain *should*
+be quiet a second later — its loudness lives in the attack. Splitting on the
+sustain parameter rather than on category keeps that honest. The bank sits
+within about 9 dB (sustaining) and 6 dB (decaying).
+
+Getting that measurement wrong the first time reported a 28 dB spread and
+three "too quiet" pads, which were really just being measured mid-attack:
+the test held notes for 0.5 s while "slow bloom" takes 1.4 s to open.
+
 ## Playing it
 
 Sporalia is an instrument: output bus only, no audio input, and it registers

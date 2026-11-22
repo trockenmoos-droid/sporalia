@@ -27,6 +27,14 @@ public:
                            float sliderPos, float minPos, float maxPos,
                            juce::Slider::SliderStyle, juce::Slider&) override;
 
+    /** Buttons with this component ID draw without a box: used for the
+        preset browser in the header, which is text on the background. */
+    static constexpr const char* flatId = "flat";
+
+    void drawButtonText (juce::Graphics&, juce::TextButton&,
+                         bool shouldDrawButtonAsHighlighted,
+                         bool shouldDrawButtonAsDown) override;
+
     void drawButtonBackground (juce::Graphics&, juce::Button&,
                                const juce::Colour& backgroundColour,
                                bool shouldDrawButtonAsHighlighted,

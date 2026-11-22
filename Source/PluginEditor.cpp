@@ -318,15 +318,26 @@ SporaliaEditor::SporaliaEditor (SporaliaProcessor& p)
     styleLabel (titleLabel,    "S P O R A L I A", 17.0f, spore::text, juce::Justification::left);
     styleLabel (subtitleLabel, "granular instrument\nby trockenmoos", 11.0f, spore::dim,
                 juce::Justification::topLeft);
-    styleLabel (presetLabel,   "forest floor drift", 15.0f, spore::text, juce::Justification::centred);
+    styleLabel (presetLabel,   "", 15.0f, spore::text, juce::Justification::centred);
     styleLabel (footerLabel,   "DRAG, STIR, SCULPT.\nTHE MOSS REMEMBERS.", 10.0f, spore::dim,
                 juce::Justification::right);
     styleLabel (fileLabel, proc.getLoadedFileName(), 11.0f, spore::dim, juce::Justification::left);
     styleLabel (voiceLabel, "", 10.0f, spore::dim, juce::Justification::centredRight);
     addAndMakeVisible (voiceLabel);
 
-    for (auto* l : { &titleLabel, &subtitleLabel, &presetLabel, &footerLabel, &fileLabel })
+    for (auto* l : { &titleLabel, &subtitleLabel, &footerLabel, &fileLabel })
         addAndMakeVisible (*l);
+
+    for (auto* b : { &presetButton, &prevPresetButton, &nextPresetButton })
+        b->setComponentID (SporeLookAndFeel::flatId);
+
+    presetButton.onClick = [this] { showPresetMenu(); };
+    prevPresetButton.onClick = [this] { stepPreset (-1); };
+    nextPresetButton.onClick = [this] { stepPreset (1); };
+    addAndMakeVisible (presetButton);
+    addAndMakeVisible (prevPresetButton);
+    addAndMakeVisible (nextPresetButton);
+    refreshPresetName();
 
     addAndMakeVisible (field);
     addAndMakeVisible (strip);
@@ -405,6 +416,11 @@ void SporaliaEditor::timerCallback()
 {
     tools.setSleepLatched (proc.apvts.getRawParameterValue ("freeze")->load() > 0.5f);
 
+    if (proc.getPresetChangeCount() != lastPresetCount)
+        refreshPresetName();
+    else
+        updatePresetEditedMark();
+
     const int v = proc.engine.getActiveVoiceCount();
     voiceLabel.setText (v < 0 ? "DRONE" : juce::String (v) + " VOICES",
                         juce::dontSendNotification);
@@ -446,6 +462,91 @@ SporaliaEditor::Knob& SporaliaEditor::addKnob (const juce::String& paramID,
 
     auto* raw = knob.release();
     return *raw;
+}
+
+void SporaliaEditor::refreshPresetName()
+{
+    lastPresetCount = proc.getPresetChangeCount();
+
+    const int idx = proc.getCurrentProgram();
+    const auto& bank = sporalia::factoryPresets();
+
+    juce::String text = juce::isPositiveAndBelow (idx, (int) bank.size())
+                      ? juce::String (bank[(size_t) idx].name)
+                      : juce::String ("—");
+
+    showingEdited = false;
+    presetButton.setButtonText (text);
+    fileLabel.setText (proc.getLoadedFileName(), juce::dontSendNotification);
+    strip.rebuild();
+    repaint();
+}
+
+void SporaliaEditor::updatePresetEditedMark()
+{
+    const auto& bank = sporalia::factoryPresets();
+    const int idx = proc.getCurrentProgram();
+    if (! juce::isPositiveAndBelow (idx, (int) bank.size()))
+        return;
+
+    const bool edited = ! sporalia::matchesPreset (proc.apvts, bank[(size_t) idx]);
+    if (edited == showingEdited)
+        return;
+
+    showingEdited = edited;
+    presetButton.setButtonText (juce::String (bank[(size_t) idx].name)
+                                + (edited ? "  *" : ""));
+}
+
+void SporaliaEditor::stepPreset (int delta)
+{
+    const int n = (int) sporalia::factoryPresets().size();
+    if (n == 0)
+        return;
+
+    const int next = ((proc.getCurrentProgram() + delta) % n + n) % n;
+    proc.setCurrentProgram (next);
+    refreshPresetName();
+}
+
+void SporaliaEditor::showPresetMenu()
+{
+    const auto& bank = sporalia::factoryPresets();
+    const int current = proc.getCurrentProgram();
+
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (&lnf);
+
+    // One submenu per category, in the order the bank defines.
+    for (const auto& cat : sporalia::presetCategories())
+    {
+        juce::PopupMenu sub;
+        bool any = false;
+
+        for (size_t i = 0; i < bank.size(); ++i)
+        {
+            if (cat != bank[i].category)
+                continue;
+
+            sub.addItem ((int) i + 1, bank[i].name, true, (int) i == current);
+            any = true;
+        }
+
+        if (any)
+            menu.addSubMenu (cat, sub);
+    }
+
+    menu.showMenuAsync (juce::PopupMenu::Options()
+                            .withTargetComponent (&presetButton)
+                            .withMinimumWidth (190),
+                        [this] (int result)
+    {
+        if (result > 0)
+        {
+            proc.setCurrentProgram (result - 1);
+            refreshPresetName();
+        }
+    });
 }
 
 void SporaliaEditor::openFileChooser()
@@ -494,7 +595,10 @@ void SporaliaEditor::resized()
 
     auto header = r.removeFromTop (70);
     titleLabel.setBounds (header.removeFromLeft (250).reduced (20, 8));
-    presetLabel.setBounds (header.removeFromLeft (header.getWidth() / 2).reduced (10));
+    auto presetArea = header.removeFromLeft (juce::jmin (470, header.getWidth() / 2)).reduced (10, 18);
+    prevPresetButton.setBounds (presetArea.removeFromLeft (26));
+    nextPresetButton.setBounds (presetArea.removeFromRight (26));
+    presetButton.setBounds (presetArea.reduced (8, 0));
     auto bottom = r.removeFromBottom (90);
     footerLabel.setBounds (bottom.removeFromRight (230).reduced (14, 22));
     strip.setBounds (bottom.reduced (24, 14));
