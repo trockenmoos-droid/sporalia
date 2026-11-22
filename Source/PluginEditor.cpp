@@ -372,6 +372,20 @@ SporaliaEditor::SporaliaEditor (SporaliaProcessor& p)
     rootNote = std::unique_ptr<Knob> (&addKnob ("rootnote", "ROOT NOTE",
                                                 juce::Slider::LinearHorizontal, ""));
 
+    const std::vector<std::pair<juce::String, juce::String>> voiceRow {
+        { "align",      "ALIGN"     },
+        { "cutoff",     "CUTOFF"    },
+        { "resonance",  "RESONANCE" },
+        { "filterenv",  "FLT ENV"   },
+        { "keytrack",   "KEY TRK"   },
+        { "reverbsize", "SIZE"      },
+        { "reverbmix",  "SPACE"     },
+    };
+
+    for (const auto& v : voiceRow)
+        envKnobs.emplace_back (&addKnob (v.first, v.second,
+                                         juce::Slider::RotaryHorizontalVerticalDrag, ""));
+
     const std::vector<std::pair<juce::String, juce::String>> envelope {
         { "attack",  "ATTACK"  },
         { "decay",   "DECAY"   },
@@ -583,9 +597,9 @@ void SporaliaEditor::paint (juce::Graphics& g)
 
     g.setColour (spore::line);
     auto r = getLocalBounds();
-    g.drawVerticalLine (250, 70.0f, (float) r.getBottom() - 334.0f);
-    g.drawHorizontalLine (r.getBottom() - 334, 0.0f, (float) r.getWidth());
-    g.drawHorizontalLine (r.getBottom() - 194, 0.0f, (float) r.getWidth());
+    g.drawVerticalLine (250, 70.0f, (float) r.getBottom() - 342.0f);
+    g.drawHorizontalLine (r.getBottom() - 342, 0.0f, (float) r.getWidth());
+    g.drawHorizontalLine (r.getBottom() - 202, 0.0f, (float) r.getWidth());
     g.drawHorizontalLine (r.getBottom() - 90,  0.0f, (float) r.getWidth());
 }
 
@@ -603,7 +617,7 @@ void SporaliaEditor::resized()
     footerLabel.setBounds (bottom.removeFromRight (230).reduced (14, 22));
     strip.setBounds (bottom.reduced (24, 14));
 
-    auto envRow   = r.removeFromBottom (104);
+    auto envRow   = r.removeFromBottom (112);
     auto macroRow = r.removeFromBottom (140);
     auto body     = r;
 
@@ -659,5 +673,5 @@ void SporaliaEditor::resized()
         rootNote->slider.setBounds  (rootCell.removeFromTop (34));
     }
 
-    layOutRow (envRow.removeFromLeft (juce::jmin (620, envRow.getWidth())), envKnobs);
+    layOutRow (envRow, envKnobs);
 }

@@ -3,6 +3,7 @@
 #include "DefaultTexture.h"
 #include "Presets.h"
 
+
 using APVTS = juce::AudioProcessorValueTreeState;
 
 namespace pid
@@ -20,6 +21,13 @@ namespace pid
     const juce::String mix        { "mix" };
     const juce::String jitter     { "jitter" };
     const juce::String drift      { "drift" };
+    const juce::String align      { "align" };
+    const juce::String cutoff     { "cutoff" };
+    const juce::String resonance  { "resonance" };
+    const juce::String filterEnv  { "filterenv" };
+    const juce::String keyTrack   { "keytrack" };
+    const juce::String reverbSize { "reverbsize" };
+    const juce::String reverbMix  { "reverbmix" };
     const juce::String reverse    { "reverse" };
     const juce::String freeze     { "freeze" };
     const juce::String output     { "output" };
@@ -57,13 +65,13 @@ APVTS::ParameterLayout SporaliaProcessor::createLayout()
     layout.add (std::make_unique<P> (juce::ParameterID { pid::length, 1 }, "Length",
                                      R { 0.05f, 30.0f, 0.0f, 0.4f }, 7.34f, unit ("s", 2)));
     layout.add (std::make_unique<P> (juce::ParameterID { pid::pitch, 1 }, "Pitch",
-                                     R { -24.0f, 24.0f, 0.01f }, -7.0f, semis()));
+                                     R { -24.0f, 24.0f, 0.01f }, 0.0f, semis()));
     layout.add (std::make_unique<P> (juce::ParameterID { pid::density, 1 }, "Density",
                                      R { 0.0f, 1.0f }, 0.67f, pct()));
     layout.add (std::make_unique<P> (juce::ParameterID { pid::size, 1 }, "Size",
                                      R { 5.0f, 2000.0f, 0.0f, 0.35f }, 410.0f, unit ("ms", 0)));
     layout.add (std::make_unique<P> (juce::ParameterID { pid::pitchVar, 1 }, "Pitch Var",
-                                     R { 0.0f, 36.0f, 0.01f }, 23.0f, unit ("st", 1)));
+                                     R { 0.0f, 36.0f, 0.01f }, 1.5f, unit ("st", 1)));
     layout.add (std::make_unique<P> (juce::ParameterID { pid::scatter, 1 }, "Scatter",
                                      R { 0.0f, 1.0f }, 0.68f, pct()));
     layout.add (std::make_unique<P> (juce::ParameterID { pid::shape, 1 }, "Shape",
@@ -78,6 +86,28 @@ APVTS::ParameterLayout SporaliaProcessor::createLayout()
                                      R { 0.0f, 1.0f }, 0.31f, pct()));
     layout.add (std::make_unique<P> (juce::ParameterID { pid::drift, 1 }, "Drift",
                                      R { 0.0f, 1.0f }, 0.0f, pct()));
+    // ALIGN: pitch-synchronous grain placement. The single control that
+    // decides between a steady played note and a wash.
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::align, 1 }, "Align",
+                                     R { 0.0f, 1.0f }, 0.85f, pct()));
+
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::cutoff, 1 }, "Cutoff",
+                                     R { 20.0f, 20000.0f, 0.0f, 0.25f }, 18000.0f,
+                                     A().withStringFromValueFunction ([] (float v, int)
+                                     { return v >= 1000.0f ? juce::String (v / 1000.0f, 2) + " kHz"
+                                                           : juce::String (v, 0) + " Hz"; })));
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::resonance, 1 }, "Resonance",
+                                     R { 0.0f, 1.0f }, 0.08f, pct()));
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::filterEnv, 1 }, "Filter Env",
+                                     R { -1.0f, 1.0f, 0.001f }, 0.0f, pct()));
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::keyTrack, 1 }, "Key Track",
+                                     R { 0.0f, 1.0f }, 0.0f, pct()));
+
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::reverbSize, 1 }, "Space Size",
+                                     R { 0.0f, 1.0f }, 0.55f, pct()));
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::reverbMix, 1 }, "Space",
+                                     R { 0.0f, 1.0f }, 0.18f, pct()));
+
     layout.add (std::make_unique<P> (juce::ParameterID { pid::output, 1 }, "Output",
                                      R { -24.0f, 12.0f, 0.1f }, -4.2f, unit ("dB", 1)));
 
@@ -92,7 +122,7 @@ APVTS::ParameterLayout SporaliaProcessor::createLayout()
                                      R { 0.005f, 15.0f, 0.0f, 0.4f }, 1.82f, unit ("s", 2)));
 
     layout.add (std::make_unique<juce::AudioParameterInt> (
-                    juce::ParameterID { pid::rootNote, 1 }, "Root Note", 0, 127, 60, noteName()));
+                    juce::ParameterID { pid::rootNote, 1 }, "Root Note", 0, 127, sporalia::defaultTextureRoot, noteName()));
 
     // Off turns the instrument back into the free-running drone, which is
     // useful on a sustained pad track with no MIDI.
@@ -130,7 +160,61 @@ void SporaliaProcessor::loadDefaultTexture()
 
     suspendProcessing (true);
     engine.setSource (std::move (texture), sporalia::defaultTextureRate);
+    engine.setSourcePeriod (sporalia::defaultTextureRate / sporalia::defaultTextureHz);
     suspendProcessing (false);
+}
+
+/** Rough fundamental of a loaded sample, by autocorrelation.
+
+    Grain alignment needs the source period. For the generated texture it is
+    known exactly; for a file we estimate it, and fall back to no alignment
+    when the sample is not pitched enough for the estimate to mean anything. */
+double SporaliaProcessor::estimateSourcePeriod (const juce::AudioBuffer<float>& buf,
+                                                double rate)
+{
+    const int n = buf.getNumSamples();
+    if (n < 4096)
+        return 0.0;
+
+    // A window from a quarter of the way in, past any fade or silence.
+    const int start = n / 4;
+    const int win = juce::jmin (32768, n - start);
+    if (win < 4096)
+        return 0.0;
+
+    const auto* d = buf.getReadPointer (0) + start;
+
+    const int minLag = (int) (rate / 1200.0);   // up to 1200 Hz
+    const int maxLag = (int) (rate / 50.0);     // down to 50 Hz
+    if (maxLag >= win)
+        return 0.0;
+
+    double best = 0.0;
+    int bestLag = 0;
+
+    double energy = 0.0;
+    for (int i = 0; i < win; ++i)
+        energy += (double) d[i] * d[i];
+    if (energy < 1.0e-6)
+        return 0.0;
+
+    for (int lag = minLag; lag < maxLag; ++lag)
+    {
+        double sum = 0.0;
+        for (int i = 0; i + lag < win; i += 2)      // every other sample is plenty
+            sum += (double) d[i] * d[i + lag];
+
+        if (sum > best)
+        {
+            best = sum;
+            bestLag = lag;
+        }
+    }
+
+    // Weak periodicity means the sample is not pitched; alignment would snap
+    // to a meaningless grid, so report nothing.
+    const double normalised = best / (energy * 0.5);
+    return normalised > 0.3 ? (double) bestLag : 0.0;
 }
 
 bool SporaliaProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -152,6 +236,9 @@ void SporaliaProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     limiter.prepare (spec);
     limiter.setThreshold (-0.5f);
     limiter.setRelease (120.0f);
+
+    reverb.setSampleRate (sampleRate);
+    reverb.reset();
 
     engine.allNotesOff();
 }
@@ -177,6 +264,11 @@ GrainParams SporaliaProcessor::gatherParams() const
     p.mix        = get (pid::mix);
     p.jitter     = get (pid::jitter);
     p.drift      = get (pid::drift);
+    p.align      = get (pid::align);
+    p.cutoffHz   = get (pid::cutoff);
+    p.resonance  = get (pid::resonance);
+    p.filterEnv  = get (pid::filterEnv);
+    p.keyTrack   = get (pid::keyTrack);
     p.reverse    = get (pid::reverse) > 0.5f;
     p.freeze     = get (pid::freeze)  > 0.5f;
     p.outputGain = juce::Decibels::decibelsToGain (get (pid::output));
@@ -243,6 +335,27 @@ void SporaliaProcessor::processBlock (juce::AudioBuffer<float>& buffer,
         }
     }
 
+    // Space. A granular instrument with no room around it sounds like a
+    // sampler being scrubbed; a little reverb is what makes grains read as
+    // one sound rather than a stream of fragments.
+    {
+        juce::Reverb::Parameters rp;
+        const float mix = apvts.getRawParameterValue ("reverbmix")->load();
+        rp.roomSize  = juce::jlimit (0.0f, 1.0f, apvts.getRawParameterValue ("reverbsize")->load());
+        rp.damping   = 0.42f;
+        rp.width     = 1.0f;
+        rp.wetLevel  = mix;
+        rp.dryLevel  = 1.0f - mix * 0.6f;
+        rp.freezeMode = 0.0f;
+        reverb.setParameters (rp);
+
+        if (buffer.getNumChannels() >= 2)
+            reverb.processStereo (buffer.getWritePointer (0), buffer.getWritePointer (1),
+                                  buffer.getNumSamples());
+        else if (buffer.getNumChannels() == 1)
+            reverb.processMono (buffer.getWritePointer (0), buffer.getNumSamples());
+    }
+
     juce::dsp::AudioBlock<float> block (buffer);
     limiter.process (juce::dsp::ProcessContextReplacing<float> (block));
 }
@@ -262,8 +375,11 @@ bool SporaliaProcessor::loadSampleFile (const juce::File& file)
     loadedFileName = file.getFileName();
     usingDefault   = false;
 
+    const double period = estimateSourcePeriod (displayBuffer, reader->sampleRate);
+
     suspendProcessing (true);
     engine.setSource (std::move (loaded), reader->sampleRate);
+    engine.setSourcePeriod (period);
     suspendProcessing (false);
 
     return true;

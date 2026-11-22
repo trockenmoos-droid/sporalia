@@ -63,6 +63,9 @@ private:
     int  currentProgram = 8;   // "forest floor drift": the factory defaults
     std::atomic<int> presetChangeCount { 0 };
     juce::dsp::Limiter<float> limiter;
+    juce::Reverb reverb;
+
+    static double estimateSourcePeriod (const juce::AudioBuffer<float>&, double rate);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SporaliaProcessor)
 };

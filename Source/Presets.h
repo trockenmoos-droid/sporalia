@@ -36,6 +36,14 @@ struct Preset
     bool  reverse;
     bool  freeze;
     bool  midiGated;
+
+    float align;       // 0..1 pitch-synchronous grain placement
+    float cutoffHz;
+    float resonance;   // 0..1
+    float filterEnv;   // -1..1 octaves from the envelope
+    float keyTrack;    // 0..1
+    float spaceSize;   // 0..1
+    float spaceMix;    // 0..1
 };
 
 /** The factory bank, grouped by category in menu order. */

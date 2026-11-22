@@ -42,6 +42,9 @@ void GranularEngine::reset()
     driftCountdown = 0;
     feedbackBuffer.clear();
     wetBuffer.clear();
+
+    for (auto& f : filterL) f.reset();
+    for (auto& f : filterR) f.reset();
     voiceCountDisplay.store (0);
 }
 
@@ -206,6 +209,19 @@ void GranularEngine::spawnGrain (int voiceIndex, float semitoneOffset, float vel
     const double wander = driftValue * params.drift * driftRegion * 0.5;
 
     double start = playhead + spray + wander;
+
+    // Pitch-synchronous alignment. With a tonal source, grains that begin at
+    // arbitrary points of the waveform sum at random phase: overlapping
+    // grains reinforce or cancel, and a held note warbles. Snapping the read
+    // position to whole periods of the source makes them phase-coherent, so
+    // the note is steady. At 0 the grains are free, which is what a wash or
+    // a noisy source wants.
+    if (params.align > 0.0f && sourcePeriod > 1.0)
+    {
+        const double snapped = std::round (start / sourcePeriod) * sourcePeriod;
+        start += (snapped - start) * (double) params.align;
+    }
+
     while (start < 0.0)          start += (double) n;
     while (start >= (double) n)  start -= (double) n;
 
@@ -276,6 +292,42 @@ void GranularEngine::process (juce::AudioBuffer<float>& output)
     const int   fbTime = juce::jmax (1, (int) (sampleRate * 0.037));
     const float fbAmt  = params.feedback * 0.92f;
 
+    // Filter coefficients once per block per voice: the envelope moves far
+    // more slowly than a block, and tan() per sample would not earn its cost.
+    {
+        const double q = 0.7 + (double) params.resonance * 11.3;
+
+        auto cutoffFor = [this, &q] (int note, float env)
+        {
+            double hz = (double) params.cutoffHz;
+
+            if (params.keyTrack > 0.0f && note >= 0)
+                hz *= std::pow (2.0, (double) params.keyTrack * (note - params.rootNote) / 12.0);
+
+            if (params.filterEnv != 0.0f)
+                hz *= std::pow (2.0, (double) params.filterEnv * (double) env * 4.0);
+
+            return hz;
+        };
+
+        for (int v = 0; v < maxVoices; ++v)
+        {
+            const auto& vo = voices[(size_t) v];
+            const double hz = cutoffFor (vo.note, vo.envNow);
+            filterL[(size_t) v].set (hz, q, sampleRate);
+            filterR[(size_t) v].set (hz, q, sampleRate);
+        }
+
+        const double droneHz = cutoffFor (-1, 1.0f);
+        filterL[(size_t) maxVoices].set (droneHz, q, sampleRate);
+        filterR[(size_t) maxVoices].set (droneHz, q, sampleRate);
+    }
+
+    // Expected window sum at this density and grain size: mean window value
+    // of about 0.5, times the mean equal-power pan gain of about 0.707.
+    const float expectedOverlap = (float) juce::jmax (0.25, grainsPerSec * (params.sizeMs * 0.001));
+    const float winFloor = juce::jmax (0.05f, expectedOverlap * 0.354f * 0.75f);
+
     int liveVoices = 0;
 
     for (int i = 0; i < numSamples; ++i)
@@ -338,8 +390,18 @@ void GranularEngine::process (juce::AudioBuffer<float>& output)
             samplesToNext -= 1.0;
         }
 
-        // ---- grain summing ----------------------------------------------
-        float l = 0.0f, r = 0.0f;
+        // ---- grain summing, per voice -----------------------------------
+        //
+        // Grains are accumulated into their own voice before filtering, so
+        // every note gets its own filter sweep. Summing first and filtering
+        // once would make the whole instrument share one envelope, which is
+        // what makes a granular patch sound like one texture rather than
+        // several notes.
+        for (int v = 0; v <= maxVoices; ++v)
+        {
+            voiceAccL[v] = voiceAccR[v] = 0.0f;
+            voiceWinL[v] = voiceWinR[v] = 0.0f;
+        }
 
         for (auto& g : grains)
         {
@@ -369,14 +431,36 @@ void GranularEngine::process (juce::AudioBuffer<float>& output)
                            ? readSourceInterpolated (1, g.readPos)
                            : s0;
 
-            l += s0 * w * g.gainL;
-            r += s1 * w * g.gainR;
+            const int slot = g.voice >= 0 ? g.voice : maxVoices;
+            voiceAccL[slot] += s0 * w * g.gainL;
+            voiceAccR[slot] += s1 * w * g.gainR;
+            voiceWinL[slot] += w * g.gainL;
+            voiceWinR[slot] += w * g.gainR;
 
             g.readPos += g.inc;
             g.age     += 1.0;
 
             if (g.age >= g.lifetime)
                 g.active = false;
+        }
+
+        // Constant-overlap-add. How many grains happen to overlap at any
+        // instant varies, and with it the level: a held note pulses at a few
+        // Hz even though the source is steady. Dividing by the window sum
+        // rather than by the expected overlap makes the output follow the
+        // source, not the accident of how many grains are sounding.
+        //
+        // The floor stops a sparse patch from being boosted up to continuous
+        // level: below it the output stays proportional to the grains that
+        // are actually there, which is what keeps a percussive patch sparse.
+        float l = 0.0f, r = 0.0f;
+        for (int v = 0; v <= maxVoices; ++v)
+        {
+            if (voiceAccL[v] == 0.0f && voiceAccR[v] == 0.0f)
+                continue;
+
+            l += filterL[(size_t) v].lowpass (voiceAccL[v] / juce::jmax (winFloor, voiceWinL[v]));
+            r += filterR[(size_t) v].lowpass (voiceAccR[v] / juce::jmax (winFloor, voiceWinR[v]));
         }
 
         // ---- feedback line ------------------------------------------------
@@ -418,9 +502,10 @@ void GranularEngine::process (juce::AudioBuffer<float>& output)
     const double voiceScale = params.midiGated
                             ? std::sqrt ((double) juce::jmax (1, liveVoices))
                             : 1.0;
-    const float overlap = (float) juce::jmax (1.0, grainsPerSec * (params.sizeMs * 0.001) * voiceScale);
-
-    const float wetGain = params.mix * params.outputGain / std::sqrt (overlap);
+    // Overlap is already handled by the normalisation above, so only the
+    // voice count is left to compensate for here.
+    const float wetGain = params.mix * params.outputGain * 0.42f
+                        / std::sqrt ((float) voiceScale);
 
     // As an instrument there is no dry signal to keep: MIX scales the grains
     // against silence rather than against the input.

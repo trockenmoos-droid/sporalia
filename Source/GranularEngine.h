@@ -10,10 +10,10 @@ struct GrainParams
 {
     float position   = 0.327f;  // 0..1 start of the read region in the source
     float lengthSec  = 7.34f;   // size of the read region
-    float pitchSt    = -7.0f;   // base transposition in semitones
+    float pitchSt    = 0.0f;   // base transposition in semitones
     float density    = 0.67f;   // 0..1 -> grains per second (exponential)
     float sizeMs     = 410.0f;  // grain duration
-    float pitchVarSt = 23.0f;   // +/- random transposition per grain
+    float pitchVarSt = 1.5f;   // +/- random transposition per grain
     float scatter    = 0.68f;   // stereo spread + read-position spray
     float shape      = 0.73f;   // 0 = percussive decay, 1 = symmetric hann
     float feedback   = 0.41f;   // regeneration into the grain buffer
@@ -25,9 +25,17 @@ struct GrainParams
     bool  freeze     = false;   // SLEEP: playhead stops advancing
     float outputGain = 1.0f;
 
+    // --- what turns a grain cloud into an instrument ----------------------
+    float align      = 0.0f;    // 0 = free grain phase, 1 = snapped to the
+                                // source period (pitch-synchronous)
+    float cutoffHz   = 18000.0f;
+    float resonance  = 0.0f;    // 0..1 -> Q 0.7 .. 12
+    float filterEnv  = 0.0f;    // -1..1, octaves of sweep from the envelope
+    float keyTrack   = 0.0f;    // 0..1, cutoff follows the played note
+
     // --- MIDI / voicing ---------------------------------------------------
     bool  midiGated  = true;    // true: sounds only while notes are held
-    int   rootNote   = 60;      // the note that plays at PITCH with no offset
+    int   rootNote   = 48;      // the note that plays at PITCH with no offset
     float attackMs   = 8.0f;
     float decayMs    = 326.0f;
     float sustain    = 1.0f;    // 0..1 linear
@@ -57,6 +65,11 @@ public:
         happened to stop, and would not sound the same twice. */
     void resetPlayhead() noexcept { playheadPark = true; }
 
+    /** Period of the source's fundamental, in source samples. Grain
+        alignment snaps to this, so overlapping grains stay phase-coherent
+        instead of beating against each other. */
+    void setSourcePeriod (double samples) noexcept { sourcePeriod = samples; }
+
     void process (juce::AudioBuffer<float>& output);
 
     float getPlayheadNormalised() const noexcept { return playheadDisplay.load(); }
@@ -77,6 +90,36 @@ private:
         float        envNow     = 0.0f;
         double       samplesToNext = 0.0;   // per-voice grain scheduler
         juce::uint32 startOrder = 0;        // for oldest-first stealing
+    };
+
+    /** Topology-preserving state-variable filter (Cytomic). One per voice,
+        so each note gets its own sweep rather than everything sharing one. */
+    struct SVF
+    {
+        float g = 0.0f, k = 1.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        float ic1 = 0.0f, ic2 = 0.0f;
+
+        void set (double cutoff, double q, double sr) noexcept
+        {
+            cutoff = juce::jlimit (20.0, sr * 0.45, cutoff);
+            g  = (float) std::tan (juce::MathConstants<double>::pi * cutoff / sr);
+            k  = (float) (1.0 / juce::jmax (0.5, q));
+            a1 = 1.0f / (1.0f + g * (g + k));
+            a2 = g * a1;
+            a3 = g * a2;
+        }
+
+        inline float lowpass (float v0) noexcept
+        {
+            const float v3 = v0 - ic2;
+            const float v1 = a1 * ic1 + a2 * v3;
+            const float v2 = ic2 + a2 * ic1 + a3 * v3;
+            ic1 = 2.0f * v1 - ic1;
+            ic2 = 2.0f * v2 - ic2;
+            return v2;
+        }
+
+        void reset() noexcept { ic1 = ic2 = 0.0f; }
     };
 
     struct Grain
@@ -119,6 +162,16 @@ private:
     int    driftCountdown = 0;
     double driftRegion    = 0.0;
     bool   playheadPark   = false;
+    double sourcePeriod   = 0.0;
+
+    // One filter pair per voice, plus one for the ungated drone path.
+    std::array<SVF, (size_t) maxVoices + 1> filterL, filterR;
+    float voiceAccL[(size_t) maxVoices + 1] {};
+    float voiceAccR[(size_t) maxVoices + 1] {};
+    // Running sum of the window values contributing to each voice, for
+    // constant-overlap-add normalisation.
+    float voiceWinL[(size_t) maxVoices + 1] {};
+    float voiceWinR[(size_t) maxVoices + 1] {};
 
     juce::AudioBuffer<float> wetBuffer;
     juce::AudioBuffer<float> feedbackBuffer;

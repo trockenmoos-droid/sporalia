@@ -547,6 +547,32 @@ int main (int argc, char** argv)
         }
     }
 
+    // --- 6d. does it play in tune? ----------------------------------------
+    {
+        const auto& bank = sporalia::factoryPresets();
+        int idx = -1;
+        for (size_t i = 0; i < bank.size(); ++i)
+            if (juce::String (bank[i].name) == "hollow keys") { idx = (int) i; break; }
+
+        if (idx >= 0)
+        {
+            for (int note : { 48, 55, 60, 64, 67 })
+            {
+                SporaliaProcessor pp;
+                pp.prepareToPlay (sr, blockSize);
+                pp.setCurrentProgram (idx);
+
+                auto b = render (pp, sr, blockSize, 2.5, [note] (juce::MidiBuffer& m, int pos)
+                {
+                    if (pos == 0)
+                        m.addEvent (juce::MidiMessage::noteOn (1, note, 0.9f), 0);
+                });
+                writeWav (outDir.getChildFile ("pitch-" + juce::String (note) + ".wav"), b, sr);
+            }
+            std::printf ("   wrote pitch test renders\n");
+        }
+    }
+
     // --- 7. GUI snapshot ---------------------------------------------------
     {
         if (auto* ed = proc.createEditorIfNeeded())

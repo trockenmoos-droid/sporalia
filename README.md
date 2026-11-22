@@ -30,6 +30,50 @@ GitHub's runners and uploads them as artifacts; pushing a `v*` tag attaches
 zips to a release. That gets you Windows, macOS and Linux builds from one push,
 which is the practical route to a cross-platform download page.
 
+## Why it plays in tune (and did not before)
+
+A granular synth inherits its pitch from its source. Sporalia's first texture
+was a field-recording-style soundscape built on 55 Hz with *inharmonic* bell
+ratios, so transposing a grain never landed on the note that was pressed.
+Measured, it was **20 to 31 semitones out, and inconsistent**: playing C3, G3
+and C4 returned 40, 40 and 52 Hz — the texture's own bed, not the note. That
+is what made every preset sound wrong, and it is the difference between a
+texture machine and an instrument.
+
+Four changes fixed it:
+
+1. **A tonal source.** The texture is now a harmonic series on C3 (130.81 Hz),
+   so transposition produces real intervals. ROOT NOTE defaults to C3 — the
+   note that plays it untransposed — and every preset uses it.
+2. **Pitch-synchronous grain alignment (ALIGN).** With a tonal source, grains
+   starting at arbitrary points of the waveform sum at random phase, so
+   overlapping grains reinforce or cancel and a held note warbles. Snapping
+   the read position to whole periods of the source keeps them coherent. At 0
+   the grains run free, which is what a wash or an unpitched sample wants.
+   For a loaded file the period is estimated by autocorrelation, and
+   alignment is skipped when the sample is not pitched enough to mean
+   anything.
+3. **Constant-overlap-add.** Output is divided by the running window sum
+   instead of by the expected overlap, so level follows the source rather
+   than the accident of how many grains happen to be sounding. Repeated
+   frozen drum hits went from 3.6 dB of variation to 0.6 dB.
+4. **Sane pitch variance.** The old default was 23 semitones, which smears
+   any note into a cloud. That is a texture setting; most presets now sit
+   under 1 semitone and only FX go high.
+
+Result: within about 5 cents across the keyboard, down from 2051.
+
+## What makes it an instrument rather than a grain cloud
+
+- **A per-voice filter.** Cutoff, resonance, envelope amount and key tracking,
+  with its own state-variable filter per voice — so each note gets its own
+  sweep. One filter on the summed output would make the whole instrument
+  share a single envelope, which is exactly what makes a granular patch
+  sound like one texture rather than several notes.
+- **Space.** A built-in reverb. Granular with no room around it sounds like a
+  sampler being scrubbed; a little reverb is what makes grains read as one
+  sound rather than a stream of fragments.
+
 ## The startup texture
 
 Sporalia generates its own source material at construction, so it makes sound
@@ -37,15 +81,20 @@ the moment it opens instead of sitting silent until you find a WAV. Nothing is
 recorded or embedded — `Source/DefaultTexture.cpp` synthesises eight seconds
 from scratch, so there is nothing to license and it costs no binary size.
 
-Four layers, weighted differently along the length so POSITION finds different
-character rather than the same wall everywhere:
+Four layers over one fundamental, weighted along the length so POSITION
+changes **timbre while the pitch holds** — which is what a granular instrument
+wants from a position control:
 
 | Layer | What it is | Why |
 |---|---|---|
-| Ground bed | detuned low partials, beating, under cascaded-lowpass noise | foundation; grains always find something |
-| Modal strikes | damped sines at inharmonic ratios, struck irregularly | pitched material worth transposing — what GERMINATE plays with |
-| Drips | short blips sweeping upward in pitch | the wet part; a real drop rises as the cavity closes |
-| Air | high broadband hiss, slowly breathing, plus three drifting tones | gives small grain sizes something up top to find |
+| Harmonic core | 18 harmonics of C3, each breathing on its own slow cycle | the reason it plays in tune |
+| Sub | one octave below, centred | body when grains are transposed down into bass |
+| Air | band-limited breath noise, partly correlated between channels | bow-and-breath character without hiss |
+| Tuned transients | damped strikes on harmonics of the fundamental | the struck, damp character — reinforcing the pitch instead of fighting it |
+
+Width comes from phase offsets, not detuning. Detuned channels beat against
+each other, and summed to mono that beating becomes a few-Hz wobble on every
+held note.
 
 Measured across the texture, the spectral centroid moves from about 800 Hz to
 2200 Hz as POSITION sweeps, so the control does real work. It is deterministic
