@@ -53,6 +53,7 @@ private:
     std::vector<std::pair<juce::String, float>> meltSnapshot;  // id -> normalised
     std::vector<float> meltDirections;
     juce::String readout;
+    float playheadX = 0.0f;   // smoothed, for the read-position indicator
 };
 
 /** Waveform strip along the bottom with a moving playhead. */

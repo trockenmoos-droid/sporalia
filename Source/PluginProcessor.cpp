@@ -28,6 +28,9 @@ namespace pid
     const juce::String keyTrack   { "keytrack" };
     const juce::String reverbSize { "reverbsize" };
     const juce::String reverbMix  { "reverbmix" };
+    const juce::String germinate  { "germinate" };
+    const juce::String harmony    { "harmony" };
+    const juce::String glide      { "glide" };
     const juce::String reverse    { "reverse" };
     const juce::String freeze     { "freeze" };
     const juce::String output     { "output" };
@@ -107,6 +110,13 @@ APVTS::ParameterLayout SporaliaProcessor::createLayout()
                                      R { 0.0f, 1.0f }, 0.55f, pct()));
     layout.add (std::make_unique<P> (juce::ParameterID { pid::reverbMix, 1 }, "Space",
                                      R { 0.0f, 1.0f }, 0.18f, pct()));
+
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::germinate, 1 }, "Germinate",
+                                     R { 0.0f, 1.0f }, 0.0f, pct()));
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::harmony, 1 }, "Harmony",
+                                     R { 0.0f, 1.0f }, 0.0f, pct()));
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::glide, 1 }, "Glide",
+                                     R { -24.0f, 24.0f, 0.01f }, 0.0f, semis()));
 
     layout.add (std::make_unique<P> (juce::ParameterID { pid::output, 1 }, "Output",
                                      R { -24.0f, 12.0f, 0.1f }, -4.2f, unit ("dB", 1)));
@@ -269,6 +279,9 @@ GrainParams SporaliaProcessor::gatherParams() const
     p.resonance  = get (pid::resonance);
     p.filterEnv  = get (pid::filterEnv);
     p.keyTrack   = get (pid::keyTrack);
+    p.germinate  = get (pid::germinate);
+    p.harmony    = get (pid::harmony);
+    p.glideSt    = get (pid::glide);
     p.reverse    = get (pid::reverse) > 0.5f;
     p.freeze     = get (pid::freeze)  > 0.5f;
     p.outputGain = juce::Decibels::decibelsToGain (get (pid::output));

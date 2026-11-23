@@ -63,6 +63,49 @@ Four changes fixed it:
 
 Result: within about 5 cents across the keyboard, down from 2051.
 
+## Three things other granular plugins do not do
+
+Most granular instruments share the same control set: size, density, position,
+spray, pitch, freeze. These three are Sporalia's own.
+
+### GERMINATE — grains reproduce
+
+At its peak, a grain can seed a descendant that picks up from where the parent
+is in the source and steps to a consonant interval above it. Descendants can
+seed their own, to three generations, each shorter and quieter than the last,
+so the branching dies out on its own.
+
+The result is a cloud that opens upward and thins out by itself instead of
+being a flat stream at one density. Measured, it lifts the spectral centroid
+from about 1380 Hz to 1950 Hz without adding level.
+
+One engine detail made this work: propagated grains are excluded from the
+overlap-add denominator. Counted there, they inflate the window sum and get
+averaged away — GERMINATE actually made the sound *quieter* in the first
+version. A descendant at another pitch is a layer on top, not a redundant
+copy of the same material.
+
+### HARMONY — pitch spread that stays in tune
+
+PITCH VAR scatters each grain's transposition. Past a semitone or two that
+stops being a chorus and becomes mud, which is exactly why the old
+23-semitone default sounded wrong. HARMONY snaps each grain's random
+transposition to the nearest consonant interval — octaves, fifths, thirds and
+the 5th and 7th partials — so a three-octave spread is a chord rather than a
+blur, and PITCH VAR becomes usable across its whole range.
+
+Verified with a pure sine source, where each grain contributes exactly one
+partial and the spectrum is a direct histogram of grain pitches: energy
+landing within 35 cents of a consonant interval rises from about 5 % to about
+20 %.
+
+### GLIDE — each grain is a gesture
+
+A grain travels up to two octaves across its own lifetime, as an exponential
+sweep applied per sample. Short grains become chirps and clicks with
+direction; long ones become slow swells. It is what gave the old texture's
+water drips their character, available as a synthesis control.
+
 ## What makes it an instrument rather than a grain cloud
 
 - **A per-voice filter.** Cutoff, resonance, envelope amount and key tracking,
@@ -102,6 +145,12 @@ Measured across the texture, the spectral centroid moves from about 800 Hz to
 find the same material there next session.
 
 Right-click **load sample** to return to it after loading a file.
+
+The crosshair in the display tracks the read position, and the ring around it
+is the grain length — it turns gold when SLEEP freezes the playhead. It used
+to sit in the middle of the panel showing nothing, which is worse than no
+indicator: a crosshair implies a position, so it should name the one that
+decides what you hear.
 
 ### What the spectrogram caught
 

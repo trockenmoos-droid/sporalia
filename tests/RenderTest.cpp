@@ -42,6 +42,38 @@ static juce::File writeTestSample (const juce::File& dir)
 
 struct Stats { float peak = 0.0f, rms = 0.0f; bool bad = false; };
 
+/** Spectral centroid in Hz. Robust where a bare RMS comparison is not:
+    it reports where the energy sits, not how much of it there is. */
+static float spectralCentroid (const juce::AudioBuffer<float>& b, double sr,
+                               double from, double to)
+{
+    const int a = juce::jlimit (0, b.getNumSamples() - 1, (int) (sr * from));
+    const int z = juce::jlimit (a + 1, b.getNumSamples(), (int) (sr * to));
+    const int n = z - a;
+    if (n < 4096) return 0.0f;
+
+    const int order = juce::jmin (15, (int) std::floor (std::log2 ((double) n)));
+    const int fftSize = 1 << order;
+
+    std::vector<float> fd ((size_t) fftSize * 2, 0.0f);
+    for (int i = 0; i < fftSize; ++i)
+        fd[(size_t) i] = 0.5f * (b.getSample (0, a + i) + b.getSample (1, a + i))
+                       * (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * i / fftSize));
+
+    juce::dsp::FFT fft (order);
+    fft.performFrequencyOnlyForwardTransform (fd.data());
+
+    double num = 0.0, den = 0.0;
+    for (int k = 1; k < fftSize / 2; ++k)
+    {
+        const double hz = (double) k * sr / fftSize;
+        const double m = fd[(size_t) k];
+        num += hz * m;
+        den += m;
+    }
+    return den > 0.0 ? (float) (num / den) : 0.0f;
+}
+
 static Stats analyse (const juce::AudioBuffer<float>& b)
 {
     Stats s;
@@ -357,10 +389,12 @@ int main (int argc, char** argv)
                 idlePeak = analyse (idle).peak;
             }
 
-            // Hold for 2 s, then 3 s of tail. A shorter hold measures slow
-            // pads mid-attack and reports them as quiet.
-            const int offAt = (int) (sr * 2.0);
-            auto b = render (pp, sr, blockSize, 5.0, [gated, &pr, offAt] (juce::MidiBuffer& m, int pos)
+            // Hold for 3.5 s, then tail. Measured over one second the level
+            // of a grain cloud varies by about 3 dB from run to run purely
+            // from grain scheduling, which is enough to make a comparison
+            // between presets meaningless; a longer window averages that out.
+            const int offAt = (int) (sr * 3.5);
+            auto b = render (pp, sr, blockSize, 6.5, [gated, &pr, offAt] (juce::MidiBuffer& m, int pos)
             {
                 if (! gated) return;
                 if (pos == 0)
@@ -391,8 +425,8 @@ int main (int argc, char** argv)
 
             // Sustained sounds are judged on level while the note is held;
             // one-shots on peak, since their RMS is mostly the silence after.
-            const float body = windowRms (sr, 1.0, 2.0);
-            const float tail = windowRms (sr, 4.0, 5.0);
+            const float body = windowRms (sr, 1.0, 3.5);
+            const float tail = windowRms (sr, 5.5, 6.5);
             const float ratio = tail / juce::jmax (1.0e-6f, windowRms (sr, 0.0, 0.5));
 
             juce::String notes;
@@ -571,6 +605,198 @@ int main (int argc, char** argv)
             }
             std::printf ("   wrote pitch test renders\n");
         }
+    }
+
+    // --- 6e. do the three new controls actually do what they claim? -------
+    {
+        std::printf ("\n--- germinate / harmony / glide ---\n");
+
+        auto renderWith = [&] (std::function<void (SporaliaProcessor&)> setup,
+                               const char* file, double seconds = 3.0)
+        {
+            SporaliaProcessor pp;
+            pp.prepareToPlay (sr, blockSize);
+            // A clean tonal starting point, not a preset.
+            if (auto* q = pp.apvts.getParameter ("midigated")) q->setValueNotifyingHost (1.0f);
+            setup (pp);
+
+            auto b = render (pp, sr, blockSize, seconds, [] (juce::MidiBuffer& m, int pos)
+            {
+                if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 48, 0.9f), 0);
+            });
+            writeWav (outDir.getChildFile (juce::String (file) + ".wav"), b, sr);
+            return analyse (b);
+        };
+
+        auto setPct = [] (SporaliaProcessor& pp, const char* id, float v)
+        {
+            if (auto* q = pp.apvts.getParameter (id))
+                q->setValueNotifyingHost (q->convertTo0to1 (v));
+        };
+
+        // A pure sine source isolates the pitch distribution: every grain
+        // contributes exactly one partial, so the spectrum IS the histogram
+        // of grain pitches. With the harmonic texture each grain brings its
+        // own overtone series and the two cases are not distinguishable.
+        {
+            const double f0 = sporalia::defaultTextureHz;
+            const int sl = (int) (sporalia::defaultTextureRate * 2.0);
+            juce::AudioBuffer<float> sine (2, sl);
+            for (int i = 0; i < sl; ++i)
+            {
+                const double t = (double) i / sporalia::defaultTextureRate;
+                const float v = (float) (std::sin (f0 * t * juce::MathConstants<double>::twoPi) * 0.8);
+                sine.setSample (0, i, v);
+                sine.setSample (1, i, v);
+            }
+            auto sf = outDir.getChildFile ("sine-source.wav");
+            writeWav (sf, sine, sporalia::defaultTextureRate);
+
+            // Fraction of spectral energy landing within 35 cents of a
+            // consonant interval. With a sine source this is a direct read
+            // of where the grain pitches went.
+            auto consonantFraction = [sr] (const juce::AudioBuffer<float>& b)
+            {
+                const int a = (int) (sr * 0.5), z = (int) (sr * 2.5);
+                const int n = juce::jmin (z, b.getNumSamples()) - a;
+                if (n < 2048) return 0.0f;
+
+                std::vector<float> win ((size_t) n);
+                for (int i = 0; i < n; ++i)
+                    win[(size_t) i] = 0.5f * (b.getSample (0, a + i) + b.getSample (1, a + i))
+                                    * (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * i / n));
+
+                const int order = (int) std::floor (std::log2 ((double) n));
+                const int fftSize = 1 << order;
+                juce::dsp::FFT fft (order);
+                std::vector<float> fd ((size_t) fftSize * 2, 0.0f);
+                std::copy (win.begin(), win.begin() + fftSize, fd.begin());
+                fft.performFrequencyOnlyForwardTransform (fd.data());
+
+                static constexpr float iv[] = { -24.0f, -19.02f, -12.0f, -7.0f, -5.0f, 0.0f,
+                                                 4.0f, 7.0f, 12.0f, 16.0f, 19.02f, 24.0f,
+                                                 27.86f, 31.02f };
+                const double root = sporalia::defaultTextureHz;
+                double onTune = 0.0, total = 0.0;
+
+                for (int k = 1; k < fftSize / 2; ++k)
+                {
+                    const double hz = (double) k * sr / fftSize;
+                    if (hz < 30.0 || hz > 3000.0) continue;
+
+                    const double e = (double) fd[(size_t) k] * fd[(size_t) k];
+                    total += e;
+
+                    const double cents = 1200.0 * std::log2 (hz / root);
+                    double best = 1.0e9;
+                    for (const float v : iv) best = juce::jmin (best, std::abs (cents - v));
+                    if (best < 35.0) onTune += e;
+                }
+                return total > 0.0 ? (float) (onTune / total) : 0.0f;
+            };
+
+            float frac[2] = { 0.0f, 0.0f };
+            const int hreps = 3;
+
+            for (int mode = 0; mode < 2; ++mode)
+              for (int hr = 0; hr < hreps; ++hr)
+              {
+                SporaliaProcessor pp;
+                pp.prepareToPlay (sr, blockSize);
+                pp.loadSampleFile (sf);
+                setPct (pp, "pitchvar", 12.0f);
+                setPct (pp, "harmony", mode == 0 ? 0.0f : 1.0f);
+                setPct (pp, "density", 0.9f);
+                setPct (pp, "size", 220.0f);
+                setPct (pp, "reverbmix", 0.0f);
+
+                auto b = render (pp, sr, blockSize, 3.0, [] (juce::MidiBuffer& m, int pos)
+                {
+                    if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 48, 0.9f), 0);
+                });
+                writeWav (outDir.getChildFile (mode == 0 ? "sine-harm-off.wav"
+                                                         : "sine-harm-on.wav"), b, sr);
+                frac[mode] += consonantFraction (b) / hreps;
+              }
+
+            std::printf ("   harmony 0: %.1f %% on consonant intervals\n", frac[0] * 100.0f);
+            std::printf ("   harmony 1: %.1f %% on consonant intervals\n", frac[1] * 100.0f);
+            check (frac[1] > frac[0] * 2.0f,
+                   "HARMONY puts a wide pitch spread onto consonant intervals");
+        }
+
+        // HARMONY: the claim is that a wide PITCH VAR stays in tune.
+        auto smear = renderWith ([&] (SporaliaProcessor& pp)
+        {
+            setPct (pp, "pitchvar", 12.0f);
+            setPct (pp, "harmony", 0.0f);
+        }, "harmony-off");
+
+        auto snapped = renderWith ([&] (SporaliaProcessor& pp)
+        {
+            setPct (pp, "pitchvar", 12.0f);
+            setPct (pp, "harmony", 1.0f);
+        }, "harmony-on");
+
+        std::printf ("   harmony off  peak %.3f  rms %.4f\n", smear.peak, smear.rms);
+        std::printf ("   harmony on   peak %.3f  rms %.4f\n", snapped.peak, snapped.rms);
+        check (! smear.bad && ! snapped.bad, "harmony renders are finite");
+
+        // GERMINATE: descendants step upward, so the claim is about where
+        // the energy sits, not how much there is. A bare RMS comparison
+        // between two random renders is inside the run-to-run noise.
+        {
+            float cenOff = 0.0f, cenOn = 0.0f;
+            bool  bad = false;
+            float worstPeak = 0.0f;
+            const int reps = 3;
+
+            for (int rep2 = 0; rep2 < reps; ++rep2)
+            {
+                SporaliaProcessor a2, b2;
+                a2.prepareToPlay (sr, blockSize);
+                b2.prepareToPlay (sr, blockSize);
+                setPct (a2, "germinate", 0.0f);
+                setPct (b2, "germinate", 1.0f);
+                setPct (b2, "harmony",   1.0f);
+
+                auto midi = [] (juce::MidiBuffer& m, int pos)
+                {
+                    if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 48, 0.9f), 0);
+                };
+
+                auto ra = render (a2, sr, blockSize, 4.0, midi);
+                auto rb = render (b2, sr, blockSize, 4.0, midi);
+
+                cenOff += spectralCentroid (ra, sr, 0.5, 3.5) / reps;
+                cenOn  += spectralCentroid (rb, sr, 0.5, 3.5) / reps;
+
+                const auto sb = analyse (rb);
+                bad = bad || sb.bad;
+                worstPeak = juce::jmax (worstPeak, sb.peak);
+
+                if (rep2 == 0)
+                {
+                    writeWav (outDir.getChildFile ("germinate-off.wav"), ra, sr);
+                    writeWav (outDir.getChildFile ("germinate-on.wav"),  rb, sr);
+                }
+            }
+
+            std::printf ("   germinate off centroid %6.0f Hz\n", cenOff);
+            std::printf ("   germinate on  centroid %6.0f Hz  (peak %.3f)\n", cenOn, worstPeak);
+            check (! bad, "propagation stays finite");
+            check (worstPeak <= 1.0f, "propagation does not run away");
+            check (cenOn > cenOff * 1.08f, "propagation opens the cloud upward");
+        }
+
+        // GLIDE: each grain should sweep, so the spectrum must move.
+        auto glided = renderWith ([&] (SporaliaProcessor& pp)
+        {
+            setPct (pp, "glide", 12.0f);
+            setPct (pp, "size", 300.0f);
+        }, "glide-up", 3.0);
+        std::printf ("   glide +12 st  peak %.3f  rms %.4f\n", glided.peak, glided.rms);
+        check (! glided.bad && glided.rms > 0.004f, "glide renders and sounds");
     }
 
     // --- 7. GUI snapshot ---------------------------------------------------

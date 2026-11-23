@@ -188,6 +188,39 @@ float GranularEngine::windowValue (double phase) const noexcept
     return (float) (0.5 - 0.5 * std::cos (warped * juce::MathConstants<double>::twoPi));
 }
 
+/** Nearest consonant interval to `semitones`, blended in by HARMONY.
+
+    PITCH VAR on its own spreads grains across a continuum, which above a
+    semitone or two stops being a chorus and becomes mud — the reason the
+    old 23-semitone default sounded wrong. Snapping each grain to an
+    octave, fifth, third or a partial of the harmonic series keeps a wide
+    spread in tune, so the control becomes usable across its whole range. */
+float GranularEngine::snapToHarmony (float semitones) const noexcept
+{
+    if (params.harmony <= 0.0f)
+        return semitones;
+
+    // Octaves, fifths and thirds either side, plus the 5th and 7th partials
+    // above: consonant, and wide enough to spread a cloud across three
+    // octaves without leaving the chord.
+    static constexpr float intervals[] =
+    {
+        -24.0f, -19.02f, -12.0f, -7.0f, -5.0f, 0.0f,
+          4.0f,   7.0f,  12.0f, 16.0f, 19.02f, 24.0f, 27.86f, 31.02f
+    };
+
+    float best = intervals[0];
+    float bestDist = std::abs (semitones - best);
+
+    for (const float iv : intervals)
+    {
+        const float d = std::abs (semitones - iv);
+        if (d < bestDist) { bestDist = d; best = iv; }
+    }
+
+    return semitones + (best - semitones) * params.harmony;
+}
+
 void GranularEngine::spawnGrain (int voiceIndex, float semitoneOffset, float velocity)
 {
     Grain* slot = nullptr;
@@ -227,8 +260,8 @@ void GranularEngine::spawnGrain (int voiceIndex, float semitoneOffset, float vel
 
     // PITCH + the note's offset from the root + PITCH VAR, with the
     // source/host rate ratio folded in.
-    const float semis = params.pitchSt + semitoneOffset
-                      + (rng.nextFloat() * 2.0f - 1.0f) * params.pitchVarSt;
+    const float spread = snapToHarmony ((rng.nextFloat() * 2.0f - 1.0f) * params.pitchVarSt);
+    const float semis = params.pitchSt + semitoneOffset + spread;
     double inc = std::pow (2.0, semis / 12.0) * (sourceRate / sampleRate);
     if (params.reverse)
         inc = -inc;
@@ -245,6 +278,62 @@ void GranularEngine::spawnGrain (int voiceIndex, float semitoneOffset, float vel
     slot->gainR    = std::sin (angle) * velocity;
     slot->voice    = voiceIndex;
     slot->voiceGen = voiceIndex >= 0 ? voices[(size_t) voiceIndex].generation : 0;
+
+    slot->semis      = semis;
+    slot->generation = 0;
+    slot->hasSeeded  = false;
+
+    // Exponential glide across the grain's own life, applied per sample so
+    // no pow() is needed in the inner loop.
+    slot->incMul = params.glideSt != 0.0f
+                 ? std::pow (2.0, (double) params.glideSt / (12.0 * slot->lifetime))
+                 : 1.0;
+}
+
+/** Sows a descendant from a grain that has reached its peak.
+
+    The child picks up where the parent is in the source and steps to a
+    consonant interval, so a cloud branches into something self-similar
+    instead of thickening uniformly. Each generation is shorter and quieter
+    than the last, which is what makes the branching die out on its own. */
+void GranularEngine::seedFrom (const Grain& parent)
+{
+    Grain* slot = nullptr;
+    for (auto& g : grains)
+        if (! g.active) { slot = &g; break; }
+
+    if (slot == nullptr)
+        return;
+
+    // Climbing intervals, so propagation opens upward like a fruiting body.
+    static constexpr float steps[] = { 7.0f, 12.0f, 19.02f, 4.0f, 24.0f };
+    const float step = steps[rng.nextInt (5)];
+
+    const float semis = parent.semis + step;
+    double inc = std::pow (2.0, semis / 12.0) * (sourceRate / sampleRate);
+    if (params.reverse)
+        inc = -inc;
+
+    const float decay = std::pow (0.62f, (float) (parent.generation + 1));
+    const float pan = 0.5f + (rng.nextFloat() - 0.5f) * params.scatter;
+    const float angle = pan * juce::MathConstants<float>::halfPi;
+    const float amp = juce::jmax (std::abs (parent.gainL), std::abs (parent.gainR)) * decay;
+
+    slot->active     = true;
+    slot->readPos    = parent.readPos;
+    slot->inc        = inc;
+    slot->age        = 0.0;
+    slot->lifetime   = juce::jmax (16.0, parent.lifetime * 0.55);
+    slot->gainL      = std::cos (angle) * amp;
+    slot->gainR      = std::sin (angle) * amp;
+    slot->voice      = parent.voice;
+    slot->voiceGen   = parent.voiceGen;
+    slot->semis      = semis;
+    slot->generation = parent.generation + 1;
+    slot->hasSeeded  = false;
+    slot->incMul     = params.glideSt != 0.0f
+                     ? std::pow (2.0, (double) params.glideSt / (12.0 * slot->lifetime))
+                     : 1.0;
 }
 
 //==============================================================================
@@ -434,11 +523,36 @@ void GranularEngine::process (juce::AudioBuffer<float>& output)
             const int slot = g.voice >= 0 ? g.voice : maxVoices;
             voiceAccL[slot] += s0 * w * g.gainL;
             voiceAccR[slot] += s1 * w * g.gainR;
-            voiceWinL[slot] += w * g.gainL;
-            voiceWinR[slot] += w * g.gainR;
+            // Only grains sown by the scheduler count toward the overlap-add
+            // denominator. Propagated descendants sit at other pitches: they
+            // are a layer on top, not another copy of the same material, and
+            // counting them would make GERMINATE quieten the sound it is
+            // supposed to enrich.
+            if (g.generation == 0)
+            {
+                voiceWinL[slot] += w * g.gainL;
+                voiceWinR[slot] += w * g.gainR;
+            }
 
             g.readPos += g.inc;
+            g.inc     *= g.incMul;
             g.age     += 1.0;
+
+            // Seed a descendant once, at the grain's peak, where the parent
+            // is loudest and the handover is least audible as a seam.
+            if (params.germinate > 0.0f
+                && ! g.hasSeeded
+                && g.generation < maxGeneration
+                && phase > 0.45)
+            {
+                g.hasSeeded = true;
+
+                // Thinned per generation, or the first cloud never stops
+                // reproducing.
+                const float p = params.germinate * std::pow (0.55f, (float) g.generation);
+                if (rng.nextFloat() < p)
+                    seedFrom (g);
+            }
 
             if (g.age >= g.lifetime)
                 g.active = false;

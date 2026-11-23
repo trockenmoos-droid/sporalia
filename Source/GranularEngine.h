@@ -33,6 +33,24 @@ struct GrainParams
     float filterEnv  = 0.0f;    // -1..1, octaves of sweep from the envelope
     float keyTrack   = 0.0f;    // 0..1, cutoff follows the played note
 
+    // --- the three that are Sporalia's own --------------------------------
+
+    /** GERMINATE: probability that a grain, at its peak, seeds a descendant
+        grain which carries on from where it left off, a consonant interval
+        away and shorter-lived. Clouds then branch and thin out on their own
+        rather than being a flat stream at one density. */
+    float germinate  = 0.0f;    // 0..1
+
+    /** HARMONY: how strongly each grain's random transposition snaps to a
+        consonant interval. At 0, PITCH VAR is the usual microtonal smear;
+        at 1 every grain lands on an octave, fifth or third of the played
+        note, so a wide spread is a chord rather than a blur. */
+    float harmony    = 0.0f;    // 0..1
+
+    /** GLIDE: semitones a grain travels across its own lifetime. Each grain
+        becomes a gesture instead of a static fragment. */
+    float glideSt    = 0.0f;    // -24..+24
+
     // --- MIDI / voicing ---------------------------------------------------
     bool  midiGated  = true;    // true: sounds only while notes are held
     int   rootNote   = 48;      // the note that plays at PITCH with no offset
@@ -133,9 +151,19 @@ private:
         float        gainR    = 0.0f;
         int          voice    = -1;    // -1 = ungated drone
         unsigned int voiceGen = 0;
+
+        double       incMul   = 1.0;   // per-sample glide factor
+        int          generation = 0;   // 0 = sown by the scheduler
+        bool         hasSeeded  = false;
+        float        semis    = 0.0f;  // this grain's own transposition
     };
 
+    /** How far propagation may go. Without a ceiling a cloud feeds itself. */
+    static constexpr int maxGeneration = 3;
+
     void  spawnGrain (int voiceIndex, float semitoneOffset, float velocity);
+    void  seedFrom (const Grain& parent);
+    float snapToHarmony (float semitones) const noexcept;
     float windowValue (double phase) const noexcept;
     float readSourceInterpolated (int channel, double pos) const noexcept;
     void  updateAdsrParameters();

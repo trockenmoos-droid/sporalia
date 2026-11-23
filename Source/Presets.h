@@ -44,6 +44,10 @@ struct Preset
     float keyTrack;    // 0..1
     float spaceSize;   // 0..1
     float spaceMix;    // 0..1
+
+    float germinate;   // 0..1 grain propagation
+    float harmony;     // 0..1 consonant snapping of PITCH VAR
+    float glideSt;     // semitones travelled per grain
 };
 
 /** The factory bank, grouped by category in menu order. */

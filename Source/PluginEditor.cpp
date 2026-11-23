@@ -159,6 +159,13 @@ void SporeField::timerCallback()
     if (w < 2.0f || h < 2.0f)
         return;
 
+    // Smoothed, or the indicator stutters at the 30 Hz repaint rate.
+    const float rawPlayhead = proc.engine.getPlayheadNormalised();
+    if (std::abs (rawPlayhead - playheadX) > 0.25f)
+        playheadX = rawPlayhead;                       // region wrapped: jump
+    else
+        playheadX += (rawPlayhead - playheadX) * 0.35f;
+
     const float playX = proc.engine.getPlayheadNormalised() * w;
     const int   toSpawn = juce::roundToInt (juce::jmap (density, 0.0f, 1.0f, 1.0f, 14.0f));
 
@@ -224,12 +231,36 @@ void SporeField::paint (juce::Graphics& g)
         g.fillEllipse (s.x - s.r * 0.5f, s.y - s.r * 0.5f, s.r, s.r);
     }
 
-    // centre reticle
-    const auto c = r.getCentre();
-    g.setColour (spore::text.withAlpha (0.35f));
-    g.drawEllipse (juce::Rectangle<float> (110.0f, 110.0f).withCentre (c), 1.0f);
-    g.drawLine (c.x - 10.0f, c.y, c.x + 10.0f, c.y, 1.0f);
-    g.drawLine (c.x, c.y - 10.0f, c.x, c.y + 10.0f, 1.0f);
+    // Read-position indicator. It used to sit in the middle of the panel
+    // showing nothing: a crosshair implies a position, so it should name the
+    // one that matters. It now tracks the playhead, and the ring around it
+    // is the grain length, so the two things that decide what you hear are
+    // visible where the grains appear.
+    {
+        const float playX = juce::jlimit (r.getX(), r.getRight(),
+                                          r.getX() + playheadX * r.getWidth());
+        const float cy = r.getCentreY();
+
+        // Grain size maps to the ring, 5 ms to 2 s across a sensible span.
+        const float sizeMs = proc.apvts.getRawParameterValue ("size")->load();
+        const float ring = juce::jmap (std::sqrt (juce::jlimit (5.0f, 2000.0f, sizeMs)),
+                                       std::sqrt (5.0f), std::sqrt (2000.0f),
+                                       26.0f, 150.0f);
+
+        const bool frozen = proc.apvts.getRawParameterValue ("freeze")->load() > 0.5f;
+        const auto tint = frozen ? spore::accent : spore::text;
+
+        g.setColour (tint.withAlpha (frozen ? 0.5f : 0.3f));
+        g.drawEllipse (juce::Rectangle<float> (ring, ring).withCentre ({ playX, cy }), 1.0f);
+
+        g.setColour (tint.withAlpha (0.45f));
+        g.drawLine (playX - 10.0f, cy, playX + 10.0f, cy, 1.0f);
+        g.drawLine (playX, cy - 10.0f, playX, cy + 10.0f, 1.0f);
+
+        // A faint vertical hairline ties it to the waveform strip below.
+        g.setColour (tint.withAlpha (0.12f));
+        g.drawLine (playX, r.getY(), playX, r.getBottom(), 1.0f);
+    }
 
     // brush cursor
     if (showCursor || dragging)
@@ -407,6 +438,9 @@ SporaliaEditor::SporaliaEditor (SporaliaProcessor& p)
         { "stretch",  "STRETCH"   },
         { "mix",      "MIX"       },
         { "drift",    "DRIFT"     },
+        { "germinate","GERMINATE" },
+        { "harmony",  "HARMONY"   },
+        { "glide",    "GLIDE"     },
         { "output",   "OUTPUT"    },
     };
 
