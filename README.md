@@ -3,6 +3,10 @@
 A JUCE implementation of the Sporalia mockup: a sample-fed granular engine with
 an animated spore-field display.
 
+Development log: [DEVLOG.md](DEVLOG.md) — how it was built, what went wrong,
+and which measurement decided each step. Intended for PDF export as a release
+attachment, so it is written to be read on its own.
+
 ## Build
 
 ```bash

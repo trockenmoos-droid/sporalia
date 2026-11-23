@@ -1,5 +1,11 @@
 #include "PluginEditor.h"
 
+// Defined by JUCE in plugin builds; the offline test app links the same
+// sources without it.
+#ifndef JucePlugin_VersionString
+ #define JucePlugin_VersionString "dev"
+#endif
+
 //==============================================================================
 SporeField::SporeField (SporaliaProcessor& p) : proc (p)
 {
@@ -347,8 +353,10 @@ SporaliaEditor::SporaliaEditor (SporaliaProcessor& p)
     };
 
     styleLabel (titleLabel,    "S P O R A L I A", 17.0f, spore::text, juce::Justification::left);
-    styleLabel (subtitleLabel, "granular instrument\nby trockenmoos", 11.0f, spore::dim,
-                juce::Justification::topLeft);
+    styleLabel (subtitleLabel,
+                juce::String ("granular instrument\nby trockenmoos\nv")
+                    + JucePlugin_VersionString,
+                11.0f, spore::dim, juce::Justification::topLeft);
     styleLabel (presetLabel,   "", 15.0f, spore::text, juce::Justification::centred);
     styleLabel (footerLabel,   "DRAG, STIR, SCULPT.\nTHE MOSS REMEMBERS.", 10.0f, spore::dim,
                 juce::Justification::right);
@@ -656,7 +664,7 @@ void SporaliaEditor::resized()
     auto body     = r;
 
     auto left = body.removeFromLeft (250).reduced (20, 10);
-    subtitleLabel.setBounds (left.removeFromTop (30));
+    subtitleLabel.setBounds (left.removeFromTop (46));
     left.removeFromTop (10);
     fileLabel.setBounds (left.removeFromTop (18));
     loadButton.setBounds (left.removeFromTop (24).withWidth (120));

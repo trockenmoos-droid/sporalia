@@ -109,6 +109,7 @@ if(SPORALIA_BUILD_TESTS)
         JUCE_STANDALONE_APPLICATION=1
         JucePlugin_Name="Sporalia"
         JucePlugin_IsSynth=1
+        JucePlugin_VersionString="${PROJECT_VERSION}"
         JUCE_MODAL_LOOPS_PERMITTED=1
     )
     target_link_libraries(SporaliaRender PRIVATE

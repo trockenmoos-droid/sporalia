@@ -1,0 +1,332 @@
+# SPORALIA — Entwicklungslog
+
+**trockenmoos audio plugins** · granularer Synthesizer · VST3 / AU / LV2
+
+Dieses Log hält fest, wie Sporalia entstanden ist: was gebaut wurde, was dabei
+schiefging, und welche Messung jeweils die Entscheidung getroffen hat.
+
+Der Code stammt vollständig aus der Zusammenarbeit mit Claude (Opus 5).
+Christoph liefert Konzept, Gehör und Hardware-Test; der Code wird nicht von
+Hand geschrieben. Das Log ist absichtlich auch dort ehrlich, wo etwas nicht
+funktioniert hat — die Fehlschläge sind der interessantere Teil, und ohne sie
+sähe die Zusammenarbeit glatter aus, als sie ist.
+
+Stand: siehe Versionsnummer in der Oberfläche (unten links).
+
+---
+
+## Ausgangspunkt
+
+Ein einziges Bild: ein Mockup einer Plugin-Oberfläche. Dunkles Moosgrün,
+Sporen auf einem Waldboden, eine Werkzeugspalte rechts, eine Reglerreihe
+unten. Kein Code, keine Spezifikation, kein Klangbeispiel.
+
+Alles Weitere musste aus dem Bild abgeleitet werden — auch die Frage, was die
+Beschriftungen überhaupt bedeuten sollen.
+
+---
+
+## Stufe 1 — Engine und Oberfläche
+
+JUCE-8-Projekt, granulare Engine, dunkle Oberfläche im Stil des Mockups.
+
+Die Engine: ein Pool aus Körnern, ein Scheduler, der sie nach DENSITY aussät,
+pro Korn eine eigene Transposition, Lesefenster und Panorama. SHAPE verzieht
+das Kornfenster von perkussiv bis symmetrisch. Dazu POSITION, LENGTH,
+SCATTER, FEEDBACK, STRETCH, MIX.
+
+Die Oberfläche zeichnet ihre Regler selbst: dünne Ringe mit Sporenstreuung
+statt gefüllter Flächen, weite Laufweite in der Schrift.
+
+---
+
+## Stufe 2 — Die Werkzeugspalte
+
+Die acht Symbole rechts (GATHER, BLOOM, DRIFT, MELT, ERODE, GERMINATE,
+DISSOLVE, SLEEP) sahen im Mockup wie Regler aus, ergaben als Regler aber
+keinen Sinn — sie stehen bereits alle in der unteren Reihe.
+
+Entscheidung: es sind **Gesten-Modi über der Anzeige**. Werkzeug scharfschalten,
+im Sporenfeld ziehen — senkrecht steuert den Hauptparameter, waagrecht den
+zweiten. Alles läuft über die Parameterverwaltung mit korrekten Host-Gesten,
+also zeichnet die DAW die Automation auf und Rückgängig funktioniert.
+
+DRIFT brauchte dafür einen neuen Engine-Parameter: ein langsamer Zufallsweg,
+der den Lesepunkt um den Playhead wandern lässt — anders als SCATTER, das
+jedes Korn einzeln verstreut.
+
+MELT merkt sich beim Mausklick den Ausgangszustand und rechnet von dort aus.
+Zieht man zurück, macht sich die Zufälligkeit wieder auf, statt neu zu
+würfeln.
+
+---
+
+## Stufe 3 — Vom Drone zum Instrument
+
+Das Plugin war als Synthesizer angemeldet, ignorierte MIDI aber vollständig:
+es dröhnte, sobald ein Sample geladen war.
+
+Umbau auf 16 Stimmen, jede mit eigenem Korn-Scheduler und eigener Hüllkurve.
+Körner gehören einer Stimme und sterben mit ihr. MIDI-Ereignisse teilen den
+Block, Notentiming ist also sample-genau statt auf die Puffergröße gerastert.
+
+Zwei Details, die man erst beim Spielen merkt: Stimmenklau bevorzugt Stimmen,
+die bereits ausklingen, und ein geklauter Platz zählt einen Generationszähler
+hoch, damit verwaiste Körner der alten Note aufhören statt die Hüllkurve der
+neuen zu benutzen. Ohne das hört man Geister, sobald man schneller als
+16 Stimmen spielt.
+
+Außerdem: nur noch Ausgang, kein Eingangsbus. Hosts listen das Plugin dann
+unter Instrumenten.
+
+---
+
+## Stufe 4 — Eine Korrektur
+
+Claude behauptete, es könne das Plugin nicht selbst bauen und müsse alles
+über GitHub Actions laufen lassen. Christoph widersprach: in den anderen
+Projekten der Serie wird sehr wohl lokal gebaut und getestet.
+
+Er hatte recht. Die Sitzung läuft in einem Linux-Container mit Compiler —
+JUCE holen, bauen, Tests laufen lassen geht direkt. Nur Windows- und
+macOS-Binärdateien brauchen die CI, weil die ihre eigenen SDKs voraussetzen.
+
+Danach entstand ein Offline-Test, der Audio ohne DAW rendert und misst. Er
+fand sofort einen echten Fehler:
+
+> **Ein Sechs-Noten-Akkord war exakt so laut wie eine einzelne Note.**
+> Die Stimmen-Normalisierung teilte durch √N — genau das Wachstum, das
+> unkorrelierte Stimmen beim Summieren haben. Beides hob sich auf.
+
+Korrigiert auf N^0,25: ein Akkord ist jetzt hörbar größer als eine Note, aber
+nicht sechsmal lauter.
+
+Ein Bildschirmfoto der Oberfläche fand drei weitere Fehler, die keine
+Zahlenprüfung bemerkt hätte: die Schriftgrößen wurden von der
+Look-and-Feel-Klasse überschrieben (der Titel stand als „SPORA…" da), Werte
+erschienen als rohe Fließkommazahlen („0.6784119 %"), und eine Schaltfläche
+wurde aus der linken Spalte gedrückt.
+
+---
+
+## Stufe 5 — Drei Plattformen
+
+CMake wählt die Formate je nach System: VST3 und Standalone überall, AU unter
+macOS, LV2 unter Linux. macOS baut universal (ARM und Intel), Windows bindet
+die Laufzeit statisch ein, damit Nutzer nichts nachinstallieren müssen.
+
+GitHub Actions baut alle drei und hängt bei einem Versions-Tag die ZIPs ans
+Release. Der `macos-14`-Runner wird nicht mehr unterstützt — dieselbe Hürde
+wie bei der MOOS-Serie; auf `macos-latest` umgestellt.
+
+---
+
+## Stufe 6 — Klang ab Werk
+
+Ein granulares Plugin, das bis zum ersten geladenen Sample stumm bleibt, ist
+ein schlechter erster Eindruck. Also erzeugt Sporalia beim Start acht Sekunden
+Ausgangsmaterial selbst — nichts aufgenommen, nichts zu lizenzieren, keine
+zusätzliche Dateigröße. Deterministisch, damit ein Preset, das auf eine
+Position zeigt, dort beim nächsten Mal dasselbe findet.
+
+Die erste Fassung war eine Klanglandschaft: tiefes Bett, angeschlagene
+Resonanzen, Tropfen, Luft. Alle Zahlenprüfungen liefen durch. **Das
+Spektrogramm fand drei Fehler, die keine davon gesehen hätte:**
+
+1. **Die Anschläge klangen sekundenlang nach.** Bei Abklingzeiten bis 3 s und
+   Anschlägen alle 0,4 s überlagerten sich ein Dutzend und verschmolzen zu
+   einem Dauerton, statt als Schläge lesbar zu sein.
+2. **Das Rauschbett war breitbandig.** Ein einpoliger Tiefpass hat 6 dB pro
+   Oktave und ließ Zischen über das ganze Spektrum durch — die Textur wurde
+   zur Wand.
+3. **Die Tropfen hielten ihren Zielton.** Der Tonhöhenverlauf war vor dem Ende
+   der Hüllkurve fertig und ließ einen stehenden Ton übrig. Das klingt nach
+   Synthesizer-Piep, nicht nach Wasser.
+
+Danach wurde die Luftschicht überkorrigiert (68 % Hochtonanteil, reines
+Zischen) und musste wieder zurückgenommen werden.
+
+**Lehre:** Pegel- und Stabilitätsprüfungen laufen auf einer Rauschwand
+genauso grün durch wie auf gutem Material. Nach jeder Änderung am Generator
+gehört das Spektrogramm angesehen.
+
+---
+
+## Stufe 7 — Presets
+
+30 Stück in sieben Kategorien: Drums, Bass, Pads, Keys, Percussion, Drones,
+FX. Sie liegen auch als Host-Programme vor, die DAW listet die Bank also
+selbst.
+
+Weil die Textur deterministisch ist, sind die Presets **gegen bestimmte Zonen
+komponiert**: tiefes Bett für Kicks und Bass, Anschläge für Keys, Tropfen für
+Percussion, Luft für Pads.
+
+Jedes Preset wird gerendert und vermessen — klingt es, bleibt es endlich,
+leckt es vor dem Notenanschlag, klebt es am Limiter, klingelt ein Drum-Preset
+noch eine Sekunde später. Dabei fiel ein echter Engine-Fehler auf:
+
+> **Eine gehaltene Stimme, deren Hüllkurve auf null abgeklungen war, zählte
+> weiter mit.** Ein perkussives Preset ohne Sustain blockierte also die
+> Lautstärke-Normalisierung: jede spätere Note wurde von Noten gedämpft, die
+> niemand mehr hören konnte. Gehaltene Akkorde und Haltepedal hätten still
+> Pegel verloren.
+
+Gefunden wurde er daran, dass wiederholte identische Drum-Schläge um 3,6 dB
+schwankten.
+
+Zwei **Messfehler auf Claudes Seite** gehören auch ins Log:
+
+- Der erste Pegelvergleich meldete 28 dB Abstand und drei „zu leise" Pads.
+  Tatsächlich wurden Noten nur 0,5 s gehalten, während „slow bloom" 1,4 s
+  Anstiegszeit hat — die Pads wurden mitten im Einschwingen gemessen.
+- Der Drums-Demo schien dreimal zu leise. Die Analyse summierte zwei absichtlich
+  dekorrelierte Kanäle zu Mono, was sich teilweise auslöscht. Das Plugin war
+  in Ordnung.
+
+Seither wird Gleiches mit Gleichem verglichen: Klänge mit Haltepegel an ihrem
+Sustain, abklingende an ihrer Spitze. Die Trennlinie ist der Sustain-Parameter
+selbst, nicht die Kategorie — eine Glocke mit −18 dB Sustain *soll* eine
+Sekunde später leise sein.
+
+---
+
+## Stufe 8 — Die Stimmung
+
+Christoph hörte sich die Presets an: „klingen sehr weird". Und: er wolle
+weniger Textur-Maschine, mehr echten granularen Synthesizer.
+
+Die Messung war eindeutig und schlimmer als erwartet:
+
+| gespielt | erwartet | gemessen | Abweichung |
+|---|---|---|---|
+| C3 | 130,8 Hz | 40,4 Hz | −2051 cent |
+| G3 | 196,0 Hz | 40,4 Hz | −2740 cent |
+| C4 | 261,6 Hz | 52,4 Hz | −2786 cent |
+
+**Das Instrument spielte nicht in Stimmung — nicht einmal falsch, sondern
+inkonsistent falsch.** Ein granularer Synthesizer erbt seine Tonhöhe vom
+Quellmaterial, und die Quelle war eine Klanglandschaft auf 55 Hz mit
+*inharmonischen* Glockenverhältnissen. Ein transponiertes Korn kann damit nie
+auf der gedrückten Note landen.
+
+Das ist der eigentliche Unterschied zwischen Textur-Maschine und Instrument,
+und er liegt in der Quelle, nicht in der Oberfläche.
+
+Vier Änderungen:
+
+1. **Tonale Quelle.** Die Textur ist jetzt eine Obertonreihe über C3. ROOT NOTE
+   benennt die Note, die sie untransponiert spielt.
+2. **ALIGN — tonhöhensynchrone Kornsetzung.** Bei tonalem Material summieren
+   sich Körner, die an beliebigen Stellen der Wellenform beginnen, mit
+   zufälliger Phase: sie verstärken oder löschen sich, und eine gehaltene Note
+   flattert. Rastet man den Lesepunkt auf ganze Perioden, bleiben sie
+   phasentreu. Bei eigenen Samples wird die Periode per Autokorrelation
+   geschätzt und das Rasten übersprungen, wenn das Sample zu unpitched ist.
+3. **Konstante Überlappungssumme.** Der Ausgang wird durch die laufende
+   Fenstersumme geteilt statt durch die erwartete Überlappung. Der Pegel folgt
+   damit der Quelle statt dem Zufall, wie viele Körner gerade übereinander
+   liegen. Wiederholte Schläge: 3,6 dB → 0,6 dB.
+4. **Vernünftige Tonhöhenstreuung.** Der Standardwert war 23 Halbtöne — das
+   verschmiert jede Note zur Wolke. Das ist eine Textur-Einstellung.
+
+Dazu kamen die beiden Dinge, die jedem Synthesizer gehören und hier fehlten:
+ein **Filter pro Stimme** (ein einziges Filter auf der Summe ließe alle Noten
+dieselbe Hüllkurve teilen — genau das lässt eine granulare Patch wie *eine*
+Textur klingen) und **Hall**. Granular ohne Raum klingt wie ein Sampler, über
+den jemand schrubbt.
+
+Noch ein Fund: Die Textur verbreiterte sich über ±3,5 cent Verstimmung
+zwischen links und rechts. Zu Mono summiert wurde daraus eine Schwebung von
+wenigen Hertz auf jeder gehaltenen Note. Breite kommt jetzt aus
+Phasenversatz.
+
+**Ergebnis: ±5 cent über die Tastatur, von 2051 cent Abweichung.**
+
+Ehrlich bleibt: eine gehaltene Note schwankt weiterhin um etwa 6 dB. Ein Teil
+davon ist musikalische Bewegung, ein Teil Schwebung aus der
+Tonhöhenstreuung — das ist granularer Synthese eigen.
+
+---
+
+## Stufe 9 — Was es sonst nirgends gibt
+
+Die üblichen granularen Instrumente teilen sich denselben Regelsatz. Diese
+drei sind Sporalias eigene.
+
+### GERMINATE — Körner vermehren sich
+
+Ein Korn kann auf seinem Höhepunkt einen Nachkommen aussäen, der dort
+weiterliest, wo das Elternkorn gerade ist, und eine konsonante Stufe höher
+springt. Bis zu drei Generationen, jede kürzer und leiser — die Verzweigung
+läuft von selbst aus. Die Wolke öffnet sich nach oben und dünnt sich selbst
+aus, statt ein flacher Strom bei einer Dichte zu sein.
+
+Ein Detail entschied darüber, ob das überhaupt funktioniert:
+
+> In der ersten Fassung wurde GERMINATE **leiser** statt reicher. Die
+> Nachkommen zählten in den Nenner der Überlappungs-Normalisierung, blähten
+> die Fenstersumme auf und wurden dadurch wegge­mittelt. Ein Nachkomme auf
+> anderer Tonhöhe ist aber eine zusätzliche Schicht, keine weitere Kopie
+> desselben Materials — er gehört nicht in den Nenner.
+
+### HARMONY — Streuung, die in Stimmung bleibt
+
+PITCH VAR verteilt die Transposition jedes Korns. Ab ein, zwei Halbtönen ist
+das kein Chorus mehr, sondern Matsch — genau der Grund, warum der alte
+23-Halbton-Standard falsch klang. HARMONY rastet jede Zufallstransposition auf
+das nächste konsonante Intervall: Oktaven, Quinten, Terzen, 5. und 7. Teilton.
+Drei Oktaven Streuung sind dann ein Akkord statt Brei.
+
+Nachgewiesen mit einem reinen Sinus als Quelle, wo jedes Korn genau einen
+Teilton beiträgt und das Spektrum damit direkt die Verteilung der
+Korntonhöhen zeigt: Energie innerhalb von 35 cent um ein konsonantes Intervall
+steigt von rund 5 % auf rund 20 %.
+
+### GLIDE — jedes Korn wird eine Geste
+
+Ein Korn durchläuft bis zu zwei Oktaven über seine eigene Lebensdauer, als
+exponentieller Verlauf pro Sample. Kurze Körner werden Chirps mit Richtung,
+lange werden Schwellen.
+
+### Und das Fadenkreuz
+
+Christoph fragte, wofür das Fadenkreuz in der Mitte da sei. Antwort: für
+nichts — es war aus dem Mockup übernommene Dekoration, fest in der Panelmitte.
+
+Das ist schlechter als kein Indikator, weil ein Fadenkreuz eine Position
+behauptet. Es folgt jetzt der Leseposition, der Ring zeigt die Kornlänge, und
+die Färbung wechselt, wenn SLEEP den Playhead einfriert.
+
+---
+
+## Über das Testen
+
+Sporalia hat eine Testdatei, die Audio ohne DAW rendert und misst: Stille ohne
+Noten, Abklingen nach Notenende, Akkord gegen Einzelnote, Stabilität bei
+Stimmenklau und bei zufällig verdrehten Reglern, jedes Preset einzeln, die
+Tonhöhengenauigkeit, und ein Bildschirmfoto der Oberfläche. Sie schreibt
+Hörproben und Bilder mit, damit man hinhören und hinsehen kann statt nur eine
+Zeile „bestanden" zu lesen.
+
+Zwei wiederkehrende Lehren:
+
+**Zahlenprüfungen sehen nicht, was man hört.** Die drei Texturfehler, die drei
+Oberflächenfehler und die wertlose Beschriftung sind alle durch jede Prüfung
+gerutscht und erst im Spektrogramm oder Bildschirmfoto aufgefallen.
+
+**Ein Test, der einzelne verrauschte Messungen vergleicht, ist kein Test.**
+Beide neuen Feature-Prüfungen schlugen anfangs sporadisch fehl, weil sie zwei
+Zufallsrenderings gegeneinanderstellten. Sie mitteln jetzt über mehrere
+Durchläufe, und GERMINATE wird über den spektralen Schwerpunkt gemessen statt
+über die Lautstärke — Nachkommen verschieben Energie nach oben, statt mehr
+davon zu erzeugen. Derselbe Fehler steckte im Preset-Pegeltest: das
+Messfenster war zu kurz, um etwas auszusagen.
+
+---
+
+## Werkzeuge
+
+C++ mit JUCE 8. Gebaut und getestet unter Linux, Windows- und macOS-Binaries
+über GitHub Actions. Analyse mit NumPy und Matplotlib. Der gesamte Code
+entstand im Dialog mit Claude (Opus 5); dieses Log ebenfalls.
