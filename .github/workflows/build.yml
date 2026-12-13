@@ -72,11 +72,27 @@ jobs:
         with:
           path: artifacts
 
+      # Each platform zip carries the plugin, the installation notes and the
+      # development log, named exactly as the download page links them, so
+      # the release assets can go straight onto the site.
+      - name: Check out docs
+        uses: actions/checkout@v4
+        with:
+          path: repo
+
       - name: Zip per platform
         run: |
+          VERSION="${GITHUB_REF_NAME#v}"
           cd artifacts
-          for d in */; do zip -r "../${d%/}.zip" "$d"; done
+          for d in */; do
+            name="${d%/}"                 # Sporalia-Windows
+            plat="${name#Sporalia-}"      # Windows
+            cp ../repo/README_SPORALIA.txt "$d" 2>/dev/null || true
+            cp ../repo/SPORALIA_Development_Log.pdf "$d" 2>/dev/null || true
+            (cd "$d" && zip -qr "../../SPORALIA_v${VERSION}_${plat}.zip" .)
+          done
+          cd .. && ls -la *.zip
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: '*.zip'
+          files: 'SPORALIA_v*.zip'

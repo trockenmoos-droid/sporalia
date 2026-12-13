@@ -696,7 +696,10 @@ int main (int argc, char** argv)
             };
 
             float frac[2] = { 0.0f, 0.0f };
-            const int hreps = 3;
+            // Six seeds, not three: the consonant fraction of a single render
+            // varies enough that a 2x threshold trips on noise alone, and a
+            // release should not depend on which way the dice fell.
+            const int hreps = 6;
 
             for (int mode = 0; mode < 2; ++mode)
               for (int hr = 0; hr < hreps; ++hr)
@@ -801,13 +804,32 @@ int main (int argc, char** argv)
 
     // --- 7. GUI snapshot ---------------------------------------------------
     {
-        if (auto* ed = proc.createEditorIfNeeded())
+        // A clean shot for the download page: a real preset, not whatever the
+        // parameter-thrash test left behind.
+        SporaliaProcessor shot;
+        shot.prepareToPlay (sr, blockSize);
+
+        const auto& bank = sporalia::factoryPresets();
+        for (size_t i = 0; i < bank.size(); ++i)
+            if (juce::String (bank[i].name) == "moss blanket")
+                shot.setCurrentProgram ((int) i);
+
+        // Let a chord ring so the display has grains in it.
+        juce::AudioBuffer<float> warm (2, blockSize);
+        for (int pos = 0; pos < (int) (sr * 1.5); pos += blockSize)
+        {
+            warm.clear();
+            juce::MidiBuffer m;
+            if (pos == 0)
+                for (int n : { 36, 48, 55, 60 })
+                    m.addEvent (juce::MidiMessage::noteOn (1, n, 0.85f), 0);
+            shot.processBlock (warm, m);
+        }
+
+        if (auto* ed = shot.createEditorIfNeeded())
         {
             ed->setSize (1400, 860);
-
-            // Let the animation timers run so the spore field has particles
-            // in it, rather than snapshotting an empty panel.
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (1800);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (2500);
 
             auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true);
             auto png = outDir.getChildFile ("gui.png");
@@ -817,7 +839,8 @@ int main (int argc, char** argv)
             const bool ok = img.isValid() && fmt.writeImageToStream (img, os);
             std::printf ("7. gui snapshot  %d x %d\n", img.getWidth(), img.getHeight());
             check (ok && img.getWidth() == 1400, "editor renders a snapshot");
-            proc.editorBeingDeleted (ed);
+
+            shot.editorBeingDeleted (ed);
             delete ed;
         }
         else check (false, "editor created");

@@ -11,7 +11,8 @@ Hand geschrieben. Das Log ist absichtlich auch dort ehrlich, wo etwas nicht
 funktioniert hat — die Fehlschläge sind der interessantere Teil, und ohne sie
 sähe die Zusammenarbeit glatter aus, als sie ist.
 
-Stand: siehe Versionsnummer in der Oberfläche (unten links).
+Stand: v1.0.0, veröffentlicht am 13. Dezember 2026, dem 3. Adventsonntag.
+Die jeweils laufende Version steht links unten in der Oberfläche.
 
 ---
 
@@ -324,6 +325,25 @@ davon zu erzeugen. Derselbe Fehler steckte im Preset-Pegeltest: das
 Messfenster war zu kurz, um etwas auszusagen.
 
 ---
+
+## Stufe 10 — Release
+
+Veröffentlicht als v1.0.0 am 3. Adventsonntag, 13. Dezember 2026.
+
+Zum Schluss ließ sich die Versionsnummer nicht aus der Entwicklungssitzung
+heraus als Git-Tag setzen: die Policy der Arbeitsumgebung erlaubt Schreibzugriff
+auf Branches, aber nicht auf Tags. Der Commit ging durch, das Tag musste
+Christoph selbst setzen. Eine kleine, aber ehrliche Erinnerung daran, dass diese
+Zusammenarbeit Grenzen hat, die nichts mit Können zu tun haben.
+
+Was in 1.0.0 drin ist:
+
+- Granulare Engine mit 16 Stimmen, Filter pro Stimme, Hall
+- Tonale Startklangquelle, in Stimmung über die ganze Tastatur
+- ALIGN, GERMINATE, HARMONY, GLIDE
+- Werkzeugspalte als Gesten über der Anzeige
+- 30 Presets in sieben Kategorien
+- VST3 und Standalone für Windows, macOS und Linux; AU unter macOS; LV2 unter Linux
 
 ## Werkzeuge
 
