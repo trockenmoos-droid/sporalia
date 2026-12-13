@@ -56,14 +56,23 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel 4
 
-      # The artefacts folder holds one subfolder per format.
+      # The artefacts folder holds one subfolder per plugin format, plus the
+      # shared-code static library the formats were linked from.
       - name: Collect
         shell: bash
         run: |
           mkdir -p dist
           cp -R build/Sporalia_artefacts/Release/* dist/ 2>/dev/null || \
           cp -R build/Sporalia_artefacts/* dist/
-          rm -rf dist/Standalone 2>/dev/null || true
+
+          # Keep only what a person installs. Everything at the top level is
+          # a build intermediate — libSporalia_SharedCode.a alone is 52 MB,
+          # four times the rest of the package put together. The plugin
+          # formats and the standalone app are directories and survive this.
+          find dist -maxdepth 1 -type f -delete
+
+          echo "packaged:"
+          ls -la dist/
 
       - uses: actions/upload-artifact@v4
         with:
