@@ -9,6 +9,13 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: >-
+          Attach the built packages to this existing release, e.g. v1.0.0.
+          Leave empty to only build.
+        required: false
+        default: ''
 
 jobs:
   build:
@@ -65,8 +72,13 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/')
+    # Either a tag push, or a manual run that names an existing release.
+    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
     runs-on: ubuntu-latest
+    permissions:
+      # Without this the upload fails with "Resource not accessible by
+      # integration": the default workflow token is read-only.
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -81,18 +93,36 @@ jobs:
           path: repo
 
       - name: Zip per platform
+        id: zip
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          TAG="${{ inputs.release_tag }}"
+          [ -n "$TAG" ] || TAG="$GITHUB_REF_NAME"
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
           cd artifacts
           for d in */; do
             name="${d%/}"                 # Sporalia-Windows
+            # Skip anything that is not a platform build, such as the
+            # package artifact a previous attempt left behind.
+            case "$name" in Sporalia-*) ;; *) continue ;; esac
             plat="${name#Sporalia-}"      # Windows
+
             cp ../repo/README_SPORALIA.txt "$d" 2>/dev/null || true
             cp ../repo/SPORALIA_Development_Log.pdf "$d" 2>/dev/null || true
             (cd "$d" && zip -qr "../../SPORALIA_v${VERSION}_${plat}.zip" .)
           done
-          cd .. && ls -la *.zip
+          cd .. && ls -la SPORALIA_v*.zip
+
+      # Uploaded as an artifact as well, so the finished packages can always
+      # be fetched from the run page even if attaching them to the release
+      # is not permitted.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SPORALIA-packages
+          path: SPORALIA_v*.zip
 
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.zip.outputs.tag }}
           files: 'SPORALIA_v*.zip'
