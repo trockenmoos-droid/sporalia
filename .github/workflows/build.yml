@@ -71,6 +71,11 @@ jobs:
           # formats and the standalone app are directories and survive this.
           find dist -maxdepth 1 -type f -delete
 
+          # MSVC leaves the import library and export file next to the
+          # plugin. Three kilobytes, but nothing a person should have to
+          # look at in a download.
+          find dist -name '*.exp' -o -name '*.lib' | xargs -r rm -f
+
           echo "packaged:"
           ls -la dist/
 
