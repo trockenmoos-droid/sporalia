@@ -12,7 +12,7 @@ funktioniert hat — die Fehlschläge sind der interessantere Teil, und ohne sie
 sähe die Zusammenarbeit glatter aus, als sie ist.
 
 Stand: v1.0.0, veröffentlicht am 13. Dezember 2026, dem 3. Adventsonntag;
-1.0.1 vorbereitet am 14. Dezember 2026.
+1.0.1 vorbereitet am 14. Dezember 2026 (Sample im Projekt, eigene Klänge).
 Die jeweils laufende Version steht links unten in der Oberfläche.
 
 ---
@@ -454,6 +454,71 @@ melden, der Pfad überleben und das erneute Speichern ihn nicht vollenden.
 Dazu ein Bildschirmfoto der Oberfläche direkt nach dem Wiederherstellen, weil
 die Zahlen zwar stimmen können, während die Beschriftung lügt. Diese Lektion
 stand schon einmal in diesem Log.
+
+---
+
+## Stufe 12 — Eigene Klänge
+
+Was Stufe 11 nebenbei möglich gemacht hat: wenn der Zustand das Sample tragen
+kann, kann es auch eine Preset-Datei. Vorher wäre ein eigenes Preset ein Satz
+Zahlen gewesen, der in irgendein Material zeigt — dieselbe Lüge wie der Fehler
+aus Stufe 11, nur eine Ebene höher.
+
+Ein Preset ist deshalb exakt das, was auch im Projekt steht: jeder Parameter,
+die Preset-Identität, das Sample. Eine Datei pro Klang, im Anwendungsordner
+des Benutzers:
+
+    Linux    ~/.config/trockenmoos/Sporalia/Presets
+    macOS    ~/Library/Application Support/trockenmoos/Sporalia/Presets
+    Windows  %APPDATA%\trockenmoos\Sporalia\Presets
+
+Im Kopf, über dem Namen: „save this sound…", darunter die eigenen Klänge unter
+„my sounds", darunter wie bisher die Werkskategorien. Die Pfeile < und >
+laufen jetzt durch eine einzige Liste — erst die dreißig Werkspresets, dann
+die eigenen. Wer gerade drei Klänge gespeichert hat, erwartet sie am Ende der
+Liste und nicht in einem getrennten Universum.
+
+Entscheidungen, die Erklärung verdienen:
+
+**Die eigenen Klänge stehen nicht in der Programmliste des Hosts.** Diese
+Liste darf unter einem Host nicht wachsen und schrumpfen; viele gehen damit
+schlecht um. Die Werkspresets bleiben die Programme, die eigenen leben im
+Browser des Plugins.
+
+**Das Sternchen misst nur die Parameter.** Ein getauschtes Sample ist ein
+neuer Klang, aber nicht das Preset, das sich verschoben hat. Verglichen wird
+gegen die Werte, mit denen das Preset ankam — OUTPUT ausgenommen, der war nie
+Teil des Klangs.
+
+**Löschen löscht den Namen, nicht den Klang.** Was gerade spielt, spielt
+weiter; nur die Ablage ist weg. Alles andere wäre eine Überraschung mit Ton.
+
+**Geschrieben wird über eine temporäre Datei.** Ein Preset mit Sample ist groß
+genug, dass ein Absturz mitten im Schreiben sonst ein halbes Preset
+hinterlässt — und die Hälfte, die bleibt, ist die, die sich noch laden lässt.
+
+Zwei Kleinigkeiten, die beim eigenen Durchgehen auffielen und keine Stunde
+gekostet haben: der Anzeigename wird beim Speichern kurz aus der APVTS kopiert,
+und diese Kopie holte sich das Schloss der Sample-Felder, während sie bereits
+im Parameterbaum stand — die einzige Stelle, an der sich zwei Schlösser
+verschachtelt hätten. Und Windows hält bis heute ein paar Namen für seine
+Geräte frei; ein Klang namens „con" hätte sich dort kommentarlos nicht
+speichern lassen. Er heißt jetzt „con_".
+
+Neu im Test: Abschnitt 6h speichert einen Klang mit Sample, lädt ihn in eine
+frische Instanz, die auf der Textur steht, und vergleicht die Quelle der
+Engine Wert für Wert (wieder ein Bit von 24 — die Kette aus Preset-Datei und
+Projektzustand ist verlustfrei). Dazu: das Sternchen erscheint erst, wenn
+wirklich ein Regler bewegt wurde; ein Klang auf der generierten Textur bleibt
+1,4 kB groß und holt eine Instanz von einem Sample zurück; ein Name mit „../"
+darin landet trotzdem im Preset-Ordner; ein wiedergeöffnetes Projekt nennt
+weiterhin den Klang, mit dem es gespeichert wurde.
+
+Vom geöffneten Browser gibt es kein Testbild. Ein PopupMenu wird ein echtes
+Fenster, und der kahle X-Server, unter dem der Offline-Test läuft, beantwortet
+das mit `BadAtom` und beendet den Prozess. Das ist kein Fehler im Plugin,
+sondern die Grenze der Testumgebung — die Beurteilung des Menüs bleibt dort,
+wo sie ohnehin hingehört: beim Öffnen des Plugins.
 
 ---
 

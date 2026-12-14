@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 #include "DefaultTexture.h"
 #include "Presets.h"
+#include "UserPresets.h"
 
 
 using APVTS = juce::AudioProcessorValueTreeState;
@@ -536,6 +537,15 @@ void SporaliaProcessor::setCurrentProgram (int index)
         return;
 
     currentProgram = index;
+
+    {
+        // A factory preset is not one of the user's own sounds, so the header
+        // must stop claiming one.
+        const juce::ScopedLock sl (sampleLock);
+        currentUserPreset = {};
+        userPresetParams  = {};
+    }
+
     sporalia::applyPreset (apvts, bank[(size_t) index]);
 
     // Frozen presets read from a fixed spot; park the playhead there so the
@@ -546,15 +556,20 @@ void SporaliaProcessor::setCurrentProgram (int index)
     updateHostDisplay();
 }
 
-void SporaliaProcessor::getStateInformation (juce::MemoryBlock& destData)
+juce::ValueTree SporaliaProcessor::buildStateTree()
 {
     auto state = apvts.copyState();
     if (! state.isValid())
-        return;
+        return {};
 
     // Remember which preset was showing, so the browser does not come back
     // reading the wrong name after a session reload.
     state.setProperty ("currentProgram", currentProgram, nullptr);
+
+    {
+        const juce::ScopedLock sl (sampleLock);
+        state.setProperty ("userPreset", currentUserPreset, nullptr);
+    }
 
     // The sample travels with the session. Parameters alone used to restore
     // fine while the sound did not: a reopened project fell back to the
@@ -589,17 +604,11 @@ void SporaliaProcessor::getStateInformation (juce::MemoryBlock& destData)
         }
     }
 
-    if (auto xml = state.createXml())
-        copyXmlToBinary (*xml, destData);
+    return state;
 }
 
-void SporaliaProcessor::setStateInformation (const void* data, int sizeInBytes)
+void SporaliaProcessor::applyStateTree (juce::ValueTree tree)
 {
-    auto xml = getXmlFromBinary (data, sizeInBytes);
-    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
-        return;
-
-    auto tree = juce::ValueTree::fromXml (*xml);
     if (! tree.isValid())
         return;
 
@@ -615,9 +624,202 @@ void SporaliaProcessor::setStateInformation (const void* data, int sizeInBytes)
 
     currentProgram = (int) tree.getProperty ("currentProgram", currentProgram);
 
+    const auto preset = tree.getProperty ("userPreset", juce::String()).toString();
+
+    // The values as they arrived, so the header can tell later whether the
+    // sound has been moved away from them. Copied before the lock is taken:
+    // this is the one place the two locks would otherwise nest.
+    auto arrived = preset.isNotEmpty() ? apvts.copyState().createCopy() : juce::ValueTree();
+
+    {
+        const juce::ScopedLock sl (sampleLock);
+        currentUserPreset = preset;
+        userPresetParams  = std::move (arrived);
+    }
+
     restoreSampleFromState (sample);
 
     presetChangeCount.fetch_add (1);
+}
+
+void SporaliaProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    auto state = buildStateTree();
+    if (! state.isValid())
+        return;
+
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void SporaliaProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    auto xml = getXmlFromBinary (data, sizeInBytes);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return;
+
+    applyStateTree (juce::ValueTree::fromXml (*xml));
+}
+
+//==============================================================================
+// User presets
+//==============================================================================
+
+bool SporaliaProcessor::saveUserPreset (const juce::String& name)
+{
+    const auto clean = sporalia::sanitisePresetName (name);
+    const auto file  = sporalia::userPresetFile (clean);
+
+    if (clean.isEmpty() || file == juce::File())
+        return false;
+
+    auto state = buildStateTree();
+    if (! state.isValid())
+        return false;
+
+    // The preset carries its own name, so a file copied between machines
+    // still knows what it is called.
+    state.setProperty ("userPreset", clean, nullptr);
+
+    auto xml = state.createXml();
+    if (xml == nullptr)
+        return false;
+
+    juce::MemoryBlock data;
+    copyXmlToBinary (*xml, data);
+
+    // Through a temporary: a preset carrying a sample is big enough that a
+    // crash mid-write would otherwise leave a half-preset behind, and the
+    // half it keeps would be the one that still loads.
+    juce::TemporaryFile temp (file);
+    if (! temp.getFile().replaceWithData (data.getData(), data.getSize())
+        || ! temp.overwriteTargetFileWithTemporary())
+        return false;
+
+    auto saved = apvts.copyState().createCopy();
+
+    {
+        const juce::ScopedLock sl (sampleLock);
+        currentUserPreset = clean;
+        userPresetParams  = std::move (saved);
+    }
+
+    presetChangeCount.fetch_add (1);
+    updateHostDisplay();
+    return true;
+}
+
+bool SporaliaProcessor::loadUserPreset (const juce::String& name)
+{
+    const auto clean = sporalia::sanitisePresetName (name);
+    const auto file  = sporalia::userPresetFile (clean);
+
+    if (file == juce::File() || ! file.existsAsFile())
+        return false;
+
+    juce::MemoryBlock data;
+    if (! file.loadFileAsData (data))
+        return false;
+
+    std::unique_ptr<juce::XmlElement> xml (
+        getXmlFromBinary (data.getData(), (int) data.getSize()));
+
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
+        return false;
+
+    auto tree = juce::ValueTree::fromXml (*xml);
+    if (! tree.isValid())
+        return false;
+
+    // The file's name wins over whatever is written inside it: that is what
+    // the user clicked on, and renaming a file is a reasonable thing to do.
+    tree.setProperty ("userPreset", clean, nullptr);
+
+    applyStateTree (tree);
+    updateHostDisplay();
+    return true;
+}
+
+bool SporaliaProcessor::deleteUserPreset (const juce::String& name)
+{
+    const auto clean = sporalia::sanitisePresetName (name);
+    const auto file  = sporalia::userPresetFile (clean);
+
+    if (file == juce::File() || ! file.existsAsFile())
+        return false;
+
+    if (! file.moveToTrash() && ! file.deleteFile())
+        return false;
+
+    const juce::ScopedLock sl (sampleLock);
+    if (currentUserPreset == clean)
+    {
+        // The sound stays exactly as it is; only the name it was filed under
+        // is gone, and the header should stop pretending otherwise.
+        currentUserPreset = {};
+        userPresetParams  = {};
+    }
+
+    return true;
+}
+
+juce::String SporaliaProcessor::getCurrentPresetName() const
+{
+    {
+        const juce::ScopedLock sl (sampleLock);
+        if (currentUserPreset.isNotEmpty())
+            return currentUserPreset;
+    }
+
+    const auto& bank = sporalia::factoryPresets();
+    return juce::isPositiveAndBelow (currentProgram, (int) bank.size())
+         ? juce::String (bank[(size_t) currentProgram].name)
+         : juce::String ("-");
+}
+
+bool SporaliaProcessor::isCurrentSoundEdited() const
+{
+    juce::ValueTree saved;
+
+    {
+        const juce::ScopedLock sl (sampleLock);
+        if (currentUserPreset.isEmpty())
+        {
+            const auto& bank = sporalia::factoryPresets();
+            if (! juce::isPositiveAndBelow (currentProgram, (int) bank.size()))
+                return false;
+
+            return ! sporalia::matchesPreset (apvts, bank[(size_t) currentProgram]);
+        }
+
+        saved = userPresetParams;
+    }
+
+    if (! saved.isValid())
+        return false;
+
+    // Compare parameter by parameter rather than tree against tree: the APVTS
+    // writes more into its state than the values, and none of the rest means
+    // the sound has changed.
+    for (int i = 0; i < saved.getNumChildren(); ++i)
+    {
+        const auto child = saved.getChild (i);
+        const auto id = child.getProperty ("id").toString();
+
+        if (id.isEmpty() || id == "output")   // OUTPUT is the user's trim, not the sound
+            continue;
+
+        if (auto* current = apvts.getRawParameterValue (id))
+        {
+            const float was = (float) child.getProperty ("value");
+            const float now = current->load();
+
+            if (std::abs (now - was) > 1.0e-4f * juce::jmax (1.0f, std::abs (was)))
+                return true;
+        }
+    }
+
+    return false;
 }
 
 void SporaliaProcessor::restoreSampleFromState (const juce::ValueTree& sample)

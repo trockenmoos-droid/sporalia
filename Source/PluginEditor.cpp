@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "UserPresets.h"
 
 // Defined by JUCE in plugin builds; the offline test app links the same
 // sources without it.
@@ -531,15 +532,8 @@ void SporaliaEditor::refreshPresetName()
 {
     lastPresetCount = proc.getPresetChangeCount();
 
-    const int idx = proc.getCurrentProgram();
-    const auto& bank = sporalia::factoryPresets();
-
-    juce::String text = juce::isPositiveAndBelow (idx, (int) bank.size())
-                      ? juce::String (bank[(size_t) idx].name)
-                      : juce::String ("—");
-
     showingEdited = false;
-    presetButton.setButtonText (text);
+    presetButton.setButtonText (proc.getCurrentPresetName());
     refreshFileLabel();
     strip.rebuild();
     repaint();
@@ -547,29 +541,47 @@ void SporaliaEditor::refreshPresetName()
 
 void SporaliaEditor::updatePresetEditedMark()
 {
-    const auto& bank = sporalia::factoryPresets();
-    const int idx = proc.getCurrentProgram();
-    if (! juce::isPositiveAndBelow (idx, (int) bank.size()))
-        return;
-
-    const bool edited = ! sporalia::matchesPreset (proc.apvts, bank[(size_t) idx]);
+    const bool edited = proc.isCurrentSoundEdited();
     if (edited == showingEdited)
         return;
 
     showingEdited = edited;
-    presetButton.setButtonText (juce::String (bank[(size_t) idx].name)
-                                + (edited ? "  *" : ""));
+    presetButton.setButtonText (proc.getCurrentPresetName() + (edited ? "  *" : ""));
 }
 
 void SporaliaEditor::stepPreset (int delta)
 {
-    const int n = (int) sporalia::factoryPresets().size();
-    if (n == 0)
+    // One list: the factory bank, then the user's own sounds. Stepping off
+    // the end of either lands in the other, which is what a player who has
+    // just saved three sounds expects.
+    const int factory = (int) sporalia::factoryPresets().size();
+    const auto mine = sporalia::userPresetNames();
+    const int total = factory + mine.size();
+
+    if (total == 0)
         return;
 
-    const int next = ((proc.getCurrentProgram() + delta) % n + n) % n;
-    proc.setCurrentProgram (next);
+    const auto current = proc.getCurrentUserPreset();
+    const int here = current.isNotEmpty()
+                   ? factory + juce::jmax (0, mine.indexOf (current))
+                   : proc.getCurrentProgram();
+
+    const int next = ((here + delta) % total + total) % total;
+
+    if (next < factory)
+        proc.setCurrentProgram (next);
+    else
+        proc.loadUserPreset (mine[next - factory]);
+
     refreshPresetName();
+}
+
+namespace
+{
+    // Menu ids above anything the factory bank can reach.
+    constexpr int saveItemId   = 9001;
+    constexpr int deleteItemId = 9002;
+    constexpr int userItemBase = 10000;
 }
 
 void SporaliaEditor::showPresetMenu()
@@ -579,6 +591,27 @@ void SporaliaEditor::showPresetMenu()
 
     juce::PopupMenu menu;
     menu.setLookAndFeel (&lnf);
+
+    const auto mine = sporalia::userPresetNames();
+    const auto currentUser = proc.getCurrentUserPreset();
+
+    menu.addItem (saveItemId, "save this sound...");
+
+    if (currentUser.isNotEmpty())
+        menu.addItem (deleteItemId, "delete \"" + currentUser + "\"");
+
+    menu.addSeparator();
+
+    if (! mine.isEmpty())
+    {
+        juce::PopupMenu sub;
+
+        for (int i = 0; i < mine.size(); ++i)
+            sub.addItem (userItemBase + i, mine[i], true, mine[i] == currentUser);
+
+        menu.addSubMenu ("my sounds", sub);
+        menu.addSeparator();
+    }
 
     // One submenu per category, in the order the bank defines.
     for (const auto& cat : sporalia::presetCategories())
@@ -602,14 +635,110 @@ void SporaliaEditor::showPresetMenu()
     menu.showMenuAsync (juce::PopupMenu::Options()
                             .withTargetComponent (&presetButton)
                             .withMinimumWidth (190),
-                        [this] (int result)
+                        [this, mine] (int result)
     {
-        if (result > 0)
+        if (result == saveItemId)
+        {
+            askToSavePreset();
+        }
+        else if (result == deleteItemId)
+        {
+            askToDeletePreset (proc.getCurrentUserPreset());
+        }
+        else if (result >= userItemBase)
+        {
+            const int i = result - userItemBase;
+            if (juce::isPositiveAndBelow (i, mine.size()) && proc.loadUserPreset (mine[i]))
+            {
+                refreshPresetName();
+                strip.rebuild();
+                strip.repaint();
+            }
+        }
+        else if (result > 0)
         {
             proc.setCurrentProgram (result - 1);
             refreshPresetName();
         }
     });
+}
+
+void SporaliaEditor::askToSavePreset()
+{
+    dialog = std::make_unique<juce::AlertWindow> ("save this sound",
+                                                  "Saved with its sample, in your own folder.",
+                                                  juce::MessageBoxIconType::NoIcon);
+    dialog->setLookAndFeel (&lnf);
+    dialog->addTextEditor ("name", proc.getCurrentUserPreset(), "name");
+    dialog->addButton ("save",   1, juce::KeyPress (juce::KeyPress::returnKey));
+    dialog->addButton ("cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<SporaliaEditor> safe (this);
+
+    dialog->enterModalState (true, juce::ModalCallbackFunction::create ([safe] (int result)
+    {
+        if (safe == nullptr)
+            return;
+
+        const auto typed = safe->dialog != nullptr ? safe->dialog->getTextEditorContents ("name")
+                                                   : juce::String();
+        safe->dialog.reset();
+
+        if (result == 1)
+            safe->savePresetNamed (typed, false);
+    }), false);
+}
+
+void SporaliaEditor::savePresetNamed (const juce::String& name, bool confirmedReplace)
+{
+    const auto clean = sporalia::sanitisePresetName (name);
+
+    if (clean.isEmpty())
+        return;
+
+    if (! confirmedReplace && sporalia::userPresetFile (clean).existsAsFile())
+    {
+        juce::Component::SafePointer<SporaliaEditor> safe (this);
+
+        juce::AlertWindow::showAsync (
+            juce::MessageBoxOptions()
+                .withIconType (juce::MessageBoxIconType::NoIcon)
+                .withTitle ("replace it?")
+                .withMessage ("\"" + clean + "\" already exists.")
+                .withButton ("replace")
+                .withButton ("cancel"),
+            [safe, clean] (int result)
+            {
+                if (result == 1 && safe != nullptr)
+                    safe->savePresetNamed (clean, true);
+            });
+
+        return;
+    }
+
+    if (proc.saveUserPreset (clean))
+        refreshPresetName();
+}
+
+void SporaliaEditor::askToDeletePreset (const juce::String& name)
+{
+    if (name.isEmpty())
+        return;
+
+    juce::Component::SafePointer<SporaliaEditor> safe (this);
+
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions()
+            .withIconType (juce::MessageBoxIconType::NoIcon)
+            .withTitle ("delete it?")
+            .withMessage ("\"" + name + "\" goes to the trash. The sound stays as it is.")
+            .withButton ("delete")
+            .withButton ("cancel"),
+        [safe, name] (int result)
+        {
+            if (result == 1 && safe != nullptr && safe->proc.deleteUserPreset (name))
+                safe->refreshPresetName();
+        });
 }
 
 void SporaliaEditor::refreshFileLabel()

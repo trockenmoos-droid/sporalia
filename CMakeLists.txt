@@ -62,6 +62,7 @@ target_sources(Sporalia PRIVATE
     Source/ToolColumn.cpp
     Source/DefaultTexture.cpp
     Source/Presets.cpp
+    Source/UserPresets.cpp
 )
 
 target_compile_definitions(Sporalia PUBLIC
@@ -101,6 +102,7 @@ if(SPORALIA_BUILD_TESTS)
         Source/ToolColumn.cpp
         Source/DefaultTexture.cpp
         Source/Presets.cpp
+        Source/UserPresets.cpp
     )
     target_compile_definitions(SporaliaRender PRIVATE
         JUCE_WEB_BROWSER=0

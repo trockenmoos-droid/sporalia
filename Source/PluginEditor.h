@@ -108,6 +108,13 @@ private:
     void refreshFileLabel();
 
     void showPresetMenu();
+
+    /** Asks for a name and saves the current sound under it, after asking
+        again if that would replace one. */
+    void askToSavePreset();
+    void savePresetNamed (const juce::String& name, bool confirmedReplace);
+    void askToDeletePreset (const juce::String& name);
+
     void stepPreset (int delta);
     void refreshPresetName();
     void updatePresetEditedMark();
@@ -139,6 +146,10 @@ private:
     ToolColumn tools;
 
     std::unique_ptr<juce::FileChooser> chooser;
+
+    // Owned rather than self-deleting, so it cannot outlive the look and feel
+    // it draws itself with — which is a member of this editor.
+    std::unique_ptr<juce::AlertWindow> dialog;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SporaliaEditor)
 };

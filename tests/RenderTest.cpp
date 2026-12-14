@@ -5,6 +5,7 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/DefaultTexture.h"
 #include "../Source/Presets.h"
+#include "../Source/UserPresets.h"
 #include <cmath>
 #include <cstdio>
 
@@ -1015,6 +1016,139 @@ int main (int argc, char** argv)
                                      == sample.getFullPathName();
             check (keptLabel, "re-saving a damaged project keeps what is left of the sample");
         }
+    }
+
+    // --- 6h. the player's own sounds --------------------------------------
+    {
+        // Never the real one: a test has no business writing into the folder
+        // a user keeps their sounds in.
+        auto setPct = [] (SporaliaProcessor& pp, const char* id, float v)
+        {
+            if (auto* q = pp.apvts.getParameter (id))
+                q->setValueNotifyingHost (q->convertTo0to1 (v));
+        };
+
+        const auto presetDir = outDir.getChildFile ("presets");
+        presetDir.deleteRecursively();
+        sporalia::setUserPresetFolder (presetDir);
+
+        SporaliaProcessor keeper;
+        keeper.prepareToPlay (sr, blockSize);
+        check (keeper.loadSampleFile (sample), "6h: a sample to build a sound on");
+
+        setPct (keeper, "position", 0.42f);
+        setPct (keeper, "germinate", 0.6f);
+        setPct (keeper, "size", 175.0f);
+
+        check (keeper.saveUserPreset ("birch dust"), "a sound saves");
+        check (sporalia::userPresetFile ("birch dust").existsAsFile(), "and lands in a file");
+        check (sporalia::userPresetNames().contains ("birch dust"), "and shows up in the list");
+        check (keeper.getCurrentPresetName() == "birch dust", "the header takes its name");
+        check (! keeper.isCurrentSoundEdited(), "a freshly saved sound is not marked edited");
+
+        // A fresh instance, on the generated texture, knows nothing.
+        SporaliaProcessor player;
+        player.prepareToPlay (sr, blockSize);
+        check (player.isUsingDefaultTexture(), "the player starts on the texture");
+        check (player.loadUserPreset ("birch dust"), "the sound loads back");
+
+        check (player.getCurrentPresetName() == "birch dust", "under its own name");
+        check (! player.isUsingDefaultTexture(), "and brings its sample with it");
+
+        const auto& kept = keeper.engine.getSource();
+        const auto& got  = player.engine.getSource();
+        float pworst = 0.0f;
+        const bool shape = kept.getNumSamples() == got.getNumSamples()
+                        && kept.getNumChannels() == got.getNumChannels();
+        if (shape)
+            for (int ch = 0; ch < kept.getNumChannels(); ++ch)
+                for (int i = 0; i < kept.getNumSamples(); ++i)
+                    pworst = juce::jmax (pworst, std::abs (kept.getSample (ch, i) - got.getSample (ch, i)));
+        std::printf ("6h. preset round trip  worst %.2e\n", pworst);
+        check (shape && pworst < 1.0e-6f, "the preset's sample is the one that was saved");
+
+        check (std::abs (player.apvts.getRawParameterValue ("position")->load() - 0.42f) < 1.0e-4f
+            && std::abs (player.apvts.getRawParameterValue ("germinate")->load() - 0.6f) < 1.0e-4f,
+               "the preset's parameters come with it");
+        check (! player.isCurrentSoundEdited(), "a just-loaded sound is not marked edited");
+
+        // Move one control and the header has to admit it.
+        setPct (player, "scatter", 0.17f);
+        check (player.isCurrentSoundEdited(), "moving a control marks the sound edited");
+
+        auto b = render (player, sr, blockSize, 3.0, [] (juce::MidiBuffer& m, int pos)
+        {
+            if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 52, 0.9f), 0);
+        });
+        auto ps = analyse (b);
+        std::printf ("   preset render  peak %.3f  rms %.4f\n", ps.peak, ps.rms);
+        check (! ps.bad && ps.rms > 0.004f, "a loaded sound sounds");
+        writeWav (outDir.getChildFile ("preset-birch-dust.wav"), b, sr);
+
+        // A sound built on the generated texture carries no payload, and
+        // taking it pulls an instance back off a user sample.
+        SporaliaProcessor plainKeeper;
+        plainKeeper.prepareToPlay (sr, blockSize);
+        setPct (plainKeeper, "drift", 0.33f);
+        check (plainKeeper.saveUserPreset ("plain texture"), "a texture sound saves");
+        const auto plainSize = sporalia::userPresetFile ("plain texture").getSize();
+        std::printf ("   texture preset %.1f kB, sample preset %.0f kB\n",
+                     plainSize / 1024.0,
+                     sporalia::userPresetFile ("birch dust").getSize() / 1024.0);
+        check (plainSize < 8 * 1024, "a texture sound stays small");
+
+        check (player.loadUserPreset ("plain texture"), "the texture sound loads");
+        check (player.isUsingDefaultTexture(), "and takes the instance back to the texture");
+
+        // A name that would wander out of the folder must not.
+        const juce::String nasty = "../../escape: me?";
+        check (sporalia::sanitisePresetName (nasty).isNotEmpty(), "a rough name is cleaned, not refused");
+        check (player.saveUserPreset (nasty), "and saves");
+        const auto escaped = sporalia::userPresetFile (nasty);
+        check (escaped.existsAsFile() && escaped.getParentDirectory() == presetDir,
+               "a rough name stays inside the preset folder");
+
+        check (sporalia::sanitisePresetName ("CON") != "CON"
+            && sporalia::sanitisePresetName ("con.wav") != "con.wav",
+               "a name Windows reserves is nudged out of the way");
+
+        // The session state remembers which sound is current.
+        check (player.loadUserPreset ("birch dust"), "back to the saved sound");
+        juce::MemoryBlock sblob;
+        player.getStateInformation (sblob);
+        SporaliaProcessor reopened;
+        reopened.prepareToPlay (sr, blockSize);
+        reopened.setStateInformation (sblob.getData(), (int) sblob.getSize());
+        check (reopened.getCurrentPresetName() == "birch dust",
+               "a reopened project still names the sound it was using");
+
+        // Deleting leaves the sound playing but drops the name.
+        check (player.deleteUserPreset ("plain texture"), "a sound deletes");
+        check (! sporalia::userPresetNames().contains ("plain texture"), "and leaves the list");
+        check (player.deleteUserPreset ("plain texture") == false, "deleting it twice fails quietly");
+
+        check (player.loadUserPreset ("birch dust"), "reload for the picture");
+        if (auto* ed = player.createEditorIfNeeded())
+        {
+            ed->setSize (1400, 860);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (1500);
+
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true);
+            auto png = outDir.getChildFile ("user-preset-gui.png");
+            png.deleteFile();
+            juce::FileOutputStream os (png);
+            juce::PNGImageFormat fmt;
+            check (img.isValid() && fmt.writeImageToStream (img, os),
+                   "the header renders with the user's own sound in it");
+
+            // No picture of the opened browser: a PopupMenu becomes a real
+            // window, and the bare X server the offline test runs under
+            // answers that with BadAtom and kills the process. The menu is
+            // judged by opening the plugin, like the rest of the surface.
+            player.editorBeingDeleted (ed);
+            delete ed;
+        }
+        else check (false, "editor created for a user preset");
     }
 
     // --- 7. GUI snapshot ---------------------------------------------------

@@ -39,6 +39,37 @@ public:
         a file being picked first. Also used to get back to it. */
     void loadDefaultTexture();
 
+    // --- User presets -----------------------------------------------------
+    // The player's own sounds, kept in their application data folder rather
+    // than in the host's program list: a list that grows and shrinks under a
+    // host's feet is a list hosts handle badly.
+
+    /** Writes the current sound — every parameter and the sample itself — to
+        a preset of this name, replacing one that is already there. */
+    bool saveUserPreset (const juce::String& name);
+
+    /** Puts a saved sound back, sample included. */
+    bool loadUserPreset (const juce::String& name);
+
+    /** Removes one, to the trash where the platform has one. */
+    bool deleteUserPreset (const juce::String& name);
+
+    /** The name shown in the header: the user preset if one is current,
+        otherwise the factory preset. */
+    juce::String getCurrentPresetName() const;
+
+    /** Empty unless one of the user's own sounds is current. */
+    juce::String getCurrentUserPreset() const
+    {
+        const juce::ScopedLock sl (sampleLock);
+        return currentUserPreset;
+    }
+
+    /** True when the parameters no longer match the preset the header names.
+        The sample is not part of this: swapping the sample under a preset is
+        a new sound, but it is not the preset drifting. */
+    bool isCurrentSoundEdited() const;
+
     /** True while the generated texture is loaded rather than a user file. */
     bool isUsingDefaultTexture() const noexcept
     {
@@ -82,6 +113,12 @@ private:
         the state holds no sample, which is the generated texture. */
     void restoreSampleFromState (const juce::ValueTree& sample);
 
+    /** The whole sound as a tree: parameters, preset identity, sample. One
+        shape for both a host's session state and a user preset file, so the
+        two cannot drift apart. */
+    juce::ValueTree buildStateTree();
+    void applyStateTree (juce::ValueTree tree);
+
     /** True when a user sample belongs to this instance, whether or not its
         audio could be restored. Such an instance still has something to say
         when the host saves it: at the very least the name and the path. */
@@ -111,6 +148,11 @@ private:
 
     bool usingDefault = true;
     int  currentProgram = 8;   // "forest floor drift": the factory defaults
+
+    // The user preset the header names, and the parameter values it had when
+    // it arrived — that is what the asterisk is measured against.
+    juce::String  currentUserPreset;
+    juce::ValueTree userPresetParams;
     std::atomic<int> presetChangeCount { 0 };
     juce::dsp::Limiter<float> limiter;
     juce::Reverb reverb;
