@@ -92,13 +92,19 @@ HTML = """<!doctype html>
   </div>
   <div class="foot">
     <b>Granularer Synthesizer</b> · VST3 / AU / LV2 · Windows, macOS, Linux<br>
-    v1.0.0 · 13. Dezember 2026, 3. Adventsonntag<br>
+    v{VERSION} · 14. Dezember 2026 · erschienen am 3. Adventsonntag<br>
     Code geschrieben mit Claude (Opus 5) · www.trockenmoos.com/plugins
   </div>
 </section>
 {body}
 </body></html>
 """
+
+
+VERSION = re.search(
+    r"project\(Sporalia VERSION ([0-9.]+)\)",
+    (Path(__file__).resolve().parent.parent / "CMakeLists.txt").read_text(),
+).group(1)
 
 
 def spore_field(width=460, height=300, seed=7):
@@ -147,16 +153,17 @@ def main() -> int:
     # Cover and body are printed separately: Chromium's footer template has no
     # way to skip the first page, and a page number on the cover looks unfinished.
     cover_html = HTML.format(title="SPORALIA — Entwicklungslog", css=CSS,
-                             blurb=blurb, spores=spore_field(), body="")
+                             blurb=blurb, spores=spore_field(), body="",
+                             VERSION=VERSION)
     body_html = HTML.format(title="SPORALIA — Entwicklungslog", css=CSS,
-                            blurb="", spores="", body=body)
+                            blurb="", spores="", body=body, VERSION=VERSION)
     body_html = re.sub(r'<section class="cover">.*?</section>', "",
                        body_html, flags=re.S)
 
     margins = {"top": "20mm", "bottom": "18mm", "left": "18mm", "right": "18mm"}
     footer = ('<div style="width:100%;font:8pt Georgia,serif;color:#5E6A42;'
               'padding:0 18mm;display:flex;justify-content:space-between;">'
-              '<span>SPORALIA — Entwicklungslog · v1.0.0</span>'
+              f'<span>SPORALIA — Entwicklungslog · v{VERSION}</span>'
               '<span class="pageNumber"></span></div>')
 
     parts = []
@@ -187,7 +194,7 @@ def main() -> int:
             writer.add_page(pg_)
     writer.add_metadata({"/Title": "SPORALIA — Entwicklungslog",
                          "/Author": "trockenmoos",
-                         "/Subject": "Granularer Synthesizer, v1.0.0"})
+                         "/Subject": f"Granularer Synthesizer, v{VERSION}"})
     with open(out, "wb") as fh:
         writer.write(fh)
 
