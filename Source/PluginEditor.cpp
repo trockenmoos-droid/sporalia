@@ -296,6 +296,7 @@ WaveStrip::WaveStrip (SporaliaProcessor& p) : proc (p) { startTimerHz (25); }
 void WaveStrip::rebuild()
 {
     outline.clear();
+    const juce::ScopedLock sl (proc.getDisplayLock());
     const auto& buf = proc.getSourceForDisplay();
     cachedSamples = buf.getNumSamples();
     if (cachedSamples < 2 || getWidth() < 2)
@@ -326,8 +327,12 @@ void WaveStrip::paint (juce::Graphics& g)
 {
     g.fillAll (spore::panel);
 
-    if (outline.isEmpty() || cachedSamples != proc.getSourceForDisplay().getNumSamples())
-        rebuild();
+    {
+        // The lock is recursive, so rebuild() may take it again.
+        const juce::ScopedLock sl (proc.getDisplayLock());
+        if (outline.isEmpty() || cachedSamples != proc.getSourceForDisplay().getNumSamples())
+            rebuild();
+    }
 
     g.setColour (spore::accent.withAlpha (0.55f));
     g.fillPath (outline);
@@ -360,7 +365,7 @@ SporaliaEditor::SporaliaEditor (SporaliaProcessor& p)
     styleLabel (presetLabel,   "", 15.0f, spore::text, juce::Justification::centred);
     styleLabel (footerLabel,   "DRAG, STIR, SCULPT.\nTHE MOSS REMEMBERS.", 10.0f, spore::dim,
                 juce::Justification::right);
-    styleLabel (fileLabel, proc.getLoadedFileName(), 11.0f, spore::dim, juce::Justification::left);
+    styleLabel (fileLabel, {}, 11.0f, spore::dim, juce::Justification::left);
     styleLabel (voiceLabel, "", 10.0f, spore::dim, juce::Justification::centredRight);
     addAndMakeVisible (voiceLabel);
 
@@ -385,6 +390,8 @@ SporaliaEditor::SporaliaEditor (SporaliaProcessor& p)
     tools.onToolArmed   = [this] (Tool t) { field.setArmedTool (t); };
     tools.onSleepToggled = [this] { toggleSleep(); };
     tools.setSleepLatched (proc.apvts.getRawParameterValue ("freeze")->load() > 0.5f);
+
+    refreshFileLabel();
 
     loadButton.onClick = [this] { openFileChooser(); };
     addAndMakeVisible (loadButton);
@@ -533,7 +540,7 @@ void SporaliaEditor::refreshPresetName()
 
     showingEdited = false;
     presetButton.setButtonText (text);
-    fileLabel.setText (proc.getLoadedFileName(), juce::dontSendNotification);
+    refreshFileLabel();
     strip.rebuild();
     repaint();
 }
@@ -605,12 +612,20 @@ void SporaliaEditor::showPresetMenu()
     });
 }
 
+void SporaliaEditor::refreshFileLabel()
+{
+    fileLabel.setText (proc.getLoadedFileName(), juce::dontSendNotification);
+
+    const auto path = proc.getLoadedFilePath();
+    fileLabel.setTooltip (path.isNotEmpty() ? path : juce::String ("generated texture"));
+}
+
 void SporaliaEditor::openFileChooser()
 {
     if (juce::ModifierKeys::getCurrentModifiers().isPopupMenu())
     {
         proc.loadDefaultTexture();
-        fileLabel.setText (proc.getLoadedFileName(), juce::dontSendNotification);
+        refreshFileLabel();
         strip.rebuild();
         strip.repaint();
         return;
@@ -626,7 +641,7 @@ void SporaliaEditor::openFileChooser()
         const auto file = fc.getResult();
         if (file.existsAsFile() && proc.loadSampleFile (file))
         {
-            fileLabel.setText (proc.getLoadedFileName(), juce::dontSendNotification);
+            refreshFileLabel();
             strip.rebuild();
             strip.repaint();
         }

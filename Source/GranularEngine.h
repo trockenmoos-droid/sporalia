@@ -71,6 +71,12 @@ public:
     void setSource (juce::AudioBuffer<float>&& newSource, double sourceSampleRate);
     bool hasSource() const noexcept { return source.getNumSamples() > 0; }
 
+    /** The material the engine actually reads. The editor draws from its own
+        copy in the processor; this is the one that makes the sound, which is
+        what a state round trip has to get right. */
+    const juce::AudioBuffer<float>& getSource() const noexcept { return source; }
+    double getSourceRate() const noexcept { return sourceRate; }
+
     void setParams (const GrainParams& p) noexcept { params = p; }
 
     // --- MIDI -------------------------------------------------------------

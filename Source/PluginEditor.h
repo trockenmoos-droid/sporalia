@@ -102,6 +102,11 @@ private:
     void openFileChooser();
     void toggleSleep();
 
+    /** Writes the loaded sample's name under the title, with its full path on
+        hover. After a project reload the path is the only trace of where the
+        sound came from, so it is worth showing. */
+    void refreshFileLabel();
+
     void showPresetMenu();
     void stepPreset (int delta);
     void refreshPresetName();
@@ -109,6 +114,9 @@ private:
 
     SporaliaProcessor& proc;
     SporeLookAndFeel lnf;
+
+    // Without one of these the setTooltip calls in here go nowhere.
+    juce::TooltipWindow tooltips { this, 700 };
 
     std::vector<std::unique_ptr<Knob>> macroKnobs;   // bottom row
     std::vector<std::unique_ptr<Knob>> envKnobs;     // grain envelope row

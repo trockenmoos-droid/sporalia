@@ -6,6 +6,93 @@
 
 using APVTS = juce::AudioProcessorValueTreeState;
 
+namespace
+{
+    // The branch of the session state that carries the user's sample.
+    const juce::Identifier sampleTag { "SAMPLE" };
+
+    // A granular source longer than this is a sample library, not a texture,
+    // and nobody wants it inside their project file. Counted in seconds: as a
+    // sample count it meant four minutes at 44.1 kHz, which is how a project
+    // file quietly grows to fifty megabytes.
+    constexpr double maxSourceSeconds = 60.0;
+
+    juce::int64 sourceSampleLimit (double rate) noexcept
+    {
+        // The second ceiling catches a corrupt header claiming an absurd rate.
+        return juce::jlimit ((juce::int64) 1, (juce::int64) (maxSourceSeconds * 192000.0),
+                             (juce::int64) (maxSourceSeconds * juce::jmax (1.0, rate)));
+    }
+
+    /** FNV-1a over the compressed bytes. juce::MD5 lives in a module this
+        plugin does not link, and nothing here needs a cryptographic hash:
+        the question is only whether the bytes are the ones we wrote. */
+    juce::String checksumOf (const juce::MemoryBlock& block)
+    {
+        juce::uint64 h = 0xcbf29ce484222325ULL;
+
+        const auto* b = static_cast<const juce::uint8*> (block.getData());
+        for (size_t i = 0; i < block.getSize(); ++i)
+            h = (h ^ b[i]) * 0x100000001b3ULL;
+
+        return juce::String::toHexString ((juce::int64) h);
+    }
+
+    /** FLAC-compresses a buffer into memory. 24 bit: enough headroom that
+        grains sound identical to the file they came from, and roughly half
+        the size of the raw floats. */
+    bool encodeSampleToFlac (const juce::AudioBuffer<float>& buf, double rate,
+                             juce::MemoryBlock& dest)
+    {
+        dest.reset();
+
+        if (buf.getNumSamples() <= 0 || rate <= 0.0
+            || ! juce::isPositiveAndBelow (buf.getNumChannels() - 1, 8))
+            return false;
+
+        juce::FlacAudioFormat flac;
+        auto stream = std::make_unique<juce::MemoryOutputStream> (dest, false);
+
+        std::unique_ptr<juce::AudioFormatWriter> writer (
+            flac.createWriterFor (stream.get(), rate,
+                                  (unsigned int) buf.getNumChannels(), 24, {}, 5));
+
+        if (writer == nullptr)
+            return false;
+
+        stream.release();   // the writer owns the stream from here
+
+        const bool ok = writer->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
+        writer.reset();     // closes the FLAC stream and flushes it into dest
+
+        return ok && dest.getSize() > 0;
+    }
+
+    /** Reads back what encodeSampleToFlac wrote. */
+    bool decodeFlacToBuffer (const juce::MemoryBlock& src,
+                             juce::AudioBuffer<float>& dest, double& rate)
+    {
+        if (src.getSize() == 0)
+            return false;
+
+        juce::FlacAudioFormat flac;
+        std::unique_ptr<juce::AudioFormatReader> reader (
+            flac.createReaderFor (new juce::MemoryInputStream (src, false), true));
+
+        if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
+            return false;
+
+        const int numSamples = (int) juce::jmin (reader->lengthInSamples,
+                                                 sourceSampleLimit (reader->sampleRate));
+
+        dest.setSize ((int) reader->numChannels, numSamples, false, true, false);
+        reader->read (&dest, 0, numSamples, 0, true, true);
+        rate = reader->sampleRate;
+
+        return rate > 0.0;
+    }
+}
+
 namespace pid
 {
     const juce::String position   { "position" };
@@ -164,9 +251,19 @@ void SporaliaProcessor::loadDefaultTexture()
 {
     auto texture = sporalia::generateDefaultTexture();
 
-    displayBuffer.makeCopyOf (texture);
-    loadedFileName = sporalia::defaultTextureName();
-    usingDefault   = true;
+    {
+        const juce::ScopedLock sl (sampleLock);
+        const juce::ScopedLock dl (displayLock);
+
+        displayBuffer.makeCopyOf (texture);
+        loadedFileName   = sporalia::defaultTextureName();
+        sampleName       = {};
+        loadedFilePath   = {};
+        loadedSampleRate = sporalia::defaultTextureRate;
+        loadedPeriod     = sporalia::defaultTextureRate / sporalia::defaultTextureHz;
+        sampleFlac.reset();
+        usingDefault     = true;
+    }
 
     suspendProcessing (true);
     engine.setSource (std::move (texture), sporalia::defaultTextureRate);
@@ -379,16 +476,37 @@ bool SporaliaProcessor::loadSampleFile (const juce::File& file)
     if (reader == nullptr)
         return false;
 
-    const int numSamples = (int) juce::jmin (reader->lengthInSamples, (juce::int64) (60 * 192000));
+    const int numSamples = (int) juce::jmin (reader->lengthInSamples,
+                                             sourceSampleLimit (reader->sampleRate));
+    if (numSamples <= 0 || reader->numChannels == 0)
+        return false;
 
     juce::AudioBuffer<float> loaded ((int) reader->numChannels, numSamples);
     reader->read (&loaded, 0, numSamples, 0, true, true);
 
-    displayBuffer.makeCopyOf (loaded);
-    loadedFileName = file.getFileName();
-    usingDefault   = false;
+    const double period = estimateSourcePeriod (loaded, reader->sampleRate);
 
-    const double period = estimateSourcePeriod (displayBuffer, reader->sampleRate);
+    // Compress it now, once, so that saving a project later is just a copy.
+    // If this fails — more than eight channels, a rate FLAC will not take —
+    // the plugin still plays the sample and the state still carries its name
+    // and path, so a reopened project can at least say what is missing.
+    juce::MemoryBlock encoded;
+    if (! encodeSampleToFlac (loaded, reader->sampleRate, encoded))
+        encoded.reset();
+
+    {
+        const juce::ScopedLock sl (sampleLock);
+        const juce::ScopedLock dl (displayLock);
+
+        displayBuffer.makeCopyOf (loaded);
+        loadedFileName   = file.getFileName();
+        sampleName       = file.getFileName();
+        loadedFilePath   = file.getFullPathName();
+        loadedSampleRate = reader->sampleRate;
+        loadedPeriod     = period;
+        sampleFlac       = std::move (encoded);
+        usingDefault     = false;
+    }
 
     suspendProcessing (true);
     engine.setSource (std::move (loaded), reader->sampleRate);
@@ -438,6 +556,39 @@ void SporaliaProcessor::getStateInformation (juce::MemoryBlock& destData)
     // reading the wrong name after a session reload.
     state.setProperty ("currentProgram", currentProgram, nullptr);
 
+    // The sample travels with the session. Parameters alone used to restore
+    // fine while the sound did not: a reopened project fell back to the
+    // generated texture without a word, and every position-dependent setting
+    // then pointed into material the user had never chosen.
+    state.removeChild (state.getChildWithName (sampleTag), nullptr);
+
+    {
+        const juce::ScopedLock sl (sampleLock);
+
+        // Written whenever a user sample belongs to this instance, even if its
+        // audio is missing or was never encodable: a name and a path are worth
+        // more than silence about it.
+        if (hasUserSample())
+        {
+            juce::ValueTree sample (sampleTag);
+            sample.setProperty ("name",   sampleName, nullptr);
+            sample.setProperty ("path",   loadedFilePath, nullptr);
+            sample.setProperty ("rate",   loadedSampleRate, nullptr);
+            sample.setProperty ("period", loadedPeriod, nullptr);
+
+            if (sampleFlac.getSize() > 0)
+            {
+                // The checksum is what tells damaged audio apart from audio
+                // that merely decodes to silence: FLAC hands back zeros for a
+                // broken frame without complaining.
+                sample.setProperty ("hash", checksumOf (sampleFlac), nullptr);
+                sample.setProperty ("flac", sampleFlac.toBase64Encoding(), nullptr);
+            }
+
+            state.appendChild (sample, nullptr);
+        }
+    }
+
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -449,10 +600,104 @@ void SporaliaProcessor::setStateInformation (const void* data, int sizeInBytes)
         return;
 
     auto tree = juce::ValueTree::fromXml (*xml);
+    if (! tree.isValid())
+        return;
+
+    // Lift the sample out before the tree reaches the APVTS: the parameter
+    // state has no business carrying megabytes of audio around for the rest
+    // of the session, and a stale copy there would be written out again on
+    // the next save.
+    auto sample = tree.getChildWithName (sampleTag);
+    if (sample.isValid())
+        tree.removeChild (sample, nullptr);
+
     apvts.replaceState (tree);
 
     currentProgram = (int) tree.getProperty ("currentProgram", currentProgram);
+
+    restoreSampleFromState (sample);
+
     presetChangeCount.fetch_add (1);
+}
+
+void SporaliaProcessor::restoreSampleFromState (const juce::ValueTree& sample)
+{
+    if (! sample.isValid())
+    {
+        // No sample in the state means the generated texture was loaded when
+        // it was saved. Go back to it, in case this instance is holding a
+        // sample from whatever was open before — including one whose audio
+        // was missing, which leaves a name behind but plays the texture.
+        if (hasUserSample() || ! usingDefault)
+            loadDefaultTexture();
+
+        return;
+    }
+
+    juce::MemoryBlock flac;
+    if (! flac.fromBase64Encoding (sample.getProperty ("flac").toString()))
+        flac.reset();
+
+    // A checksum mismatch means the bytes changed on their way here. Decoding
+    // them anyway would hand back part silence and present it as the user's
+    // sample. States written before this property existed carry no checksum,
+    // and are taken at face value.
+    const auto storedHash = sample.getProperty ("hash").toString();
+    const bool intact = storedHash.isEmpty() || flac.getSize() == 0
+                     || checksumOf (flac) == storedHash;
+
+    juce::AudioBuffer<float> restored;
+    double rate = (double) sample.getProperty ("rate", 0.0);
+
+    if (! intact || ! decodeFlacToBuffer (flac, restored, rate))
+    {
+        // Missing, truncated or corrupt audio. Something has to sound, so the
+        // texture comes back, but the label says which file is gone rather
+        // than passing the texture off as the user's own sound — and the
+        // payload is kept, so saving the project again does not erase what is
+        // left of it.
+        const auto name = sample.getProperty ("name").toString();
+
+        loadDefaultTexture();
+
+        const juce::ScopedLock sl (sampleLock);
+        sampleName       = name;
+        loadedFilePath   = sample.getProperty ("path").toString();
+        loadedFileName   = (name.isNotEmpty() ? name
+                                              : juce::File::createFileWithoutCheckingPath (loadedFilePath).getFileName())
+                         + "  (not restored)";
+        loadedSampleRate = (double) sample.getProperty ("rate", 0.0);
+        loadedPeriod     = (double) sample.getProperty ("period", 0.0);
+        sampleFlac       = flac;
+        return;
+    }
+
+    const double period = sample.hasProperty ("period")
+                        ? (double) sample.getProperty ("period")
+                        : estimateSourcePeriod (restored, rate);
+
+    {
+        const juce::ScopedLock sl (sampleLock);
+        const juce::ScopedLock dl (displayLock);
+
+        displayBuffer.makeCopyOf (restored);
+
+        loadedFilePath = sample.getProperty ("path").toString();
+        sampleName     = sample.getProperty ("name").toString();
+        if (sampleName.isEmpty())
+            sampleName = juce::File::createFileWithoutCheckingPath (loadedFilePath).getFileName();
+        loadedFileName = sampleName;
+
+        loadedSampleRate = rate;
+        loadedPeriod     = period;
+        sampleFlac       = flac;   // ready for the next save, no re-encode needed
+        usingDefault     = false;
+    }
+
+    suspendProcessing (true);
+    engine.setSource (std::move (restored), rate);
+    engine.setSourcePeriod (period);
+    suspendProcessing (false);
 }
 
 juce::AudioProcessorEditor* SporaliaProcessor::createEditor()

@@ -11,7 +11,8 @@ Hand geschrieben. Das Log ist absichtlich auch dort ehrlich, wo etwas nicht
 funktioniert hat — die Fehlschläge sind der interessantere Teil, und ohne sie
 sähe die Zusammenarbeit glatter aus, als sie ist.
 
-Stand: v1.0.0, veröffentlicht am 13. Dezember 2026, dem 3. Adventsonntag.
+Stand: v1.0.0, veröffentlicht am 13. Dezember 2026, dem 3. Adventsonntag;
+1.0.1 vorbereitet am 14. Dezember 2026.
 Die jeweils laufende Version steht links unten in der Oberfläche.
 
 ---
@@ -344,6 +345,117 @@ Was in 1.0.0 drin ist:
 - Werkzeugspalte als Gesten über der Anzeige
 - 30 Presets in sieben Kategorien
 - VST3 und Standalone für Windows, macOS und Linux; AU unter macOS; LV2 unter Linux
+
+## Stufe 11 — Das Sample gehört ins Projekt
+
+Der erste Fehlerbericht nach dem Release kam aus dem eigenen Arbeiten:
+Projekt speichern, am nächsten Tag öffnen — und Sporalia spielt wieder die
+generierte Textur. Keine Meldung, kein Hinweis, nur ein anderer Klang als
+gestern.
+
+Die Ursache stand in zwölf Zeilen. `getStateInformation` schrieb die
+Parameter und die Preset-Nummer, mehr nicht; das geladene Sample war nie Teil
+des Zustands. Beim Öffnen stellte der Host jeden Regler getreu wieder her —
+POSITION auf 81 %, LENGTH auf 7,34 s — nur zeigten diese Werte nun in
+Material, das der Benutzer nie ausgewählt hatte. Die unangenehmste Sorte
+Fehler: es sieht alles richtig aus.
+
+Zwei Wege standen zur Wahl. Nur den Dateipfad zu speichern wäre eine Zeile
+gewesen und hätte denselben stillen Verlust gehabt, sobald die Datei
+umbenannt oder verschoben wird oder das Projekt auf einen anderen Rechner
+wandert. Also reist das Sample selbst mit: als FLAC komprimiert, 24 Bit,
+Base64-kodiert in den XML-Zustand. Der Pfad kommt zusätzlich mit, aber nur
+noch als Beschriftung — er sagt im Nachhinein, woher der Klang stammt, und
+trägt keine Verantwortung mehr dafür, ihn wiederzufinden.
+
+Drei Dinge, die sich erst beim Bauen zeigten:
+
+**Das Audio darf nicht im Parameterbaum liegen bleiben.** Beim Laden wird der
+Sample-Zweig aus dem Baum herausgenommen, bevor dieser an die APVTS geht.
+Sonst trüge der Parameterzustand für den Rest der Sitzung ein paar Hundert
+Kilobyte Audio mit sich herum — und schriebe beim nächsten Speichern eine
+zweite, veraltete Kopie daneben. Beim Speichern wird derselbe Zweig vorher
+entfernt und frisch angelegt.
+
+**Komprimiert wird beim Laden, nicht beim Speichern.** Die FLAC-Kodierung
+passiert einmal, wenn die Datei gelesen wird; das Speichern eines Projekts ist
+danach nur noch ein Kopieren. Andernfalls hinge der Host bei jedem Sichern an
+einer Kodierung, die niemand angefordert hat.
+
+**Ein Zustand ohne Sample ist auch eine Aussage.** Er bedeutet: generierte
+Textur. Eine Instanz, die gerade ein Benutzer-Sample hält, muss beim Laden
+eines solchen Zustands dorthin zurückkehren, sonst bleibt beim Wechsel
+zwischen Projekten der alte Klang hängen.
+
+Was es kostet: 774 kB Zustand für drei Sekunden Stereo, 1,4 kB für die
+generierte Textur. Die größte Abweichung beim Hin und Zurück beträgt
+1,19e-07 — genau ein Bit von vierundzwanzig. Gegenüber Dateien bis 24 Bit ist
+das verlustfrei; eine Float-Datei, die über Vollaussteuerung hinausgeht, wird
+beim Einbetten auf 0 dBFS begrenzt.
+
+### Was ein zweiter Blick noch fand
+
+Der fertige Entwurf ging vor dem Commit durch eine unabhängige Durchsicht —
+eine zweite Instanz, die den Code nicht geschrieben hatte und nicht wusste,
+was er beweisen sollte. Vier Dinge kamen zurück, die beim Schreiben
+untergegangen waren, und alle hatten dieselbe Form: der Fehler war behoben,
+aber nur auf dem glatten Weg.
+
+**Der Pfad verschwand genau dann, wenn man ihn braucht.** Der Sample-Zweig
+wurde nur geschrieben, wenn komprimierte Daten vorlagen. Schlug die
+Kompression fehl — mehr als acht Kanäle, eine Abtastrate, die FLAC nicht
+annimmt —, fehlte im Zustand auch der Name und der Pfad. Also genau der
+stille Rückfall, gegen den die ganze Übung gerichtet war. Der Zweig wird jetzt
+immer geschrieben, sobald ein Benutzer-Sample zur Instanz gehört; das Audio
+ist darin optional.
+
+**Ein beschädigtes Projekt wurde beim nächsten Speichern endgültig
+beschädigt.** Ließ sich das Audio nicht lesen, fiel das Plugin auf die Textur
+zurück — und warf dabei die unlesbaren Bytes weg. Das nächste Sichern durch
+den Host schrieb dann einen Zustand ohne jede Spur des Samples. Aus einem
+sichtbaren Schaden wurde so ein unsichtbarer. Die Nutzlast bleibt jetzt
+erhalten, auch wenn sie nicht zu gebrauchen ist.
+
+**Stille zählt als Erfolg.** FLAC meldet einen kaputten Rahmen nicht; der
+Dekoder liefert Nullen und gibt „in Ordnung“ zurück. Ein beschädigter Zustand
+wäre also als Benutzer-Sample zurückgekommen, nur eben stumm, unter dem
+richtigen Dateinamen. Deshalb liegt jetzt eine Prüfsumme über den
+komprimierten Bytes (FNV-1a; `juce::MD5` steckt in einem Modul, das dieses
+Plugin nicht lädt, und kryptographisch muss hier nichts sein). Stimmt sie
+nicht, heißt die Beschriftung „(not restored)“ statt zu schweigen.
+
+**Die Sechzig-Sekunden-Grenze waren keine Sekunden.** Die Obergrenze stand als
+Sample-Zahl im Code — bei 44,1 kHz sind das vier Minuten und zwanzig Sekunden,
+also potenziell fünfzig Megabyte im Projekt. Jetzt wird in Sekunden gerechnet.
+
+Dazu kam ein Hinweis auf die Nebenläufigkeit: Hosts dürfen Zustände aus einem
+eigenen Thread sichern, während die Oberfläche zeichnet. Seit dieser Stufe
+teilen sich beide Seiten mehr als eine Zahl, also liegt ein Schloss um die
+Sample-Felder und eines um den Anzeigepuffer.
+
+Und ein Einwand gegen den Test selbst, der am meisten wert war: Abschnitt 6f
+verglich den Puffer, aus dem die Oberfläche zeichnet, nicht den, aus dem die
+Engine liest. Man hätte die Zeile löschen können, die das Sample überhaupt an
+die Engine übergibt — alle Prüfungen wären weiter grün gewesen, und genau
+dieser Fehler war der gemeldete. Der Test liest jetzt die Quelle der Engine.
+
+Die Oberfläche zeigt weiterhin den Dateinamen; der vollständige Pfad
+erscheint beim Darüberfahren. Dafür brauchte der Editor erst ein
+`TooltipWindow` — der Hinweistext am Lade-Knopf steht seit Stufe 1 im Code und
+wurde nie angezeigt, weil niemand da war, der ihn hätte zeichnen können.
+
+Neu im Test: Abschnitt 6f prüft den vollständigen Weg — speichern, in eine
+frische Instanz laden, die Quelle der Engine Wert für Wert vergleichen,
+erneut speichern (ohne zweite Kopie), und zuletzt einen Zustand ohne Sample
+laden. Abschnitt 6g nimmt sich die Ränder vor: eine Mono-Datei mit 44,1 kHz
+(Bit für Bit identisch zurück) und ein Zustand, dessen Base64-Text in der
+Mitte mutwillig zerstört wurde — dort muss die Beschriftung den Verlust
+melden, der Pfad überleben und das erneute Speichern ihn nicht vollenden.
+Dazu ein Bildschirmfoto der Oberfläche direkt nach dem Wiederherstellen, weil
+die Zahlen zwar stimmen können, während die Beschriftung lügt. Diese Lektion
+stand schon einmal in diesem Log.
+
+---
 
 ## Werkzeuge
 

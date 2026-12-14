@@ -802,6 +802,221 @@ int main (int argc, char** argv)
         check (! glided.bad && glided.rms > 0.004f, "glide renders and sounds");
     }
 
+    // --- 6f. a session state carries the user's sample --------------------
+    {
+        SporaliaProcessor saver;
+        saver.prepareToPlay (sr, blockSize);
+        check (saver.loadSampleFile (sample), "state: sample loads into the saving instance");
+
+        // A read position well away from the default, so that a silent
+        // fall-back to the generated texture would be reading from the wrong
+        // place as well as from the wrong material.
+        if (auto* pp = saver.apvts.getParameter ("position")) pp->setValueNotifyingHost (0.81f);
+
+        juce::MemoryBlock blob;
+        saver.getStateInformation (blob);
+        std::printf ("6f. state size   %.0f kB for %.1f s of stereo source\n",
+                     blob.getSize() / 1024.0,
+                     saver.getSourceForDisplay().getNumSamples() / 48000.0);
+        check (blob.getSize() > 200 * 1024, "the state is large enough to hold the audio");
+
+        SporaliaProcessor loader;
+        loader.prepareToPlay (sr, blockSize);
+        loader.setStateInformation (blob.getData(), (int) blob.getSize());
+
+        check (! loader.isUsingDefaultTexture(),  "a restored state is not on the generated texture");
+        check (loader.getLoadedFileName() == sample.getFileName(),     "the file name survives");
+        check (loader.getLoadedFilePath() == sample.getFullPathName(), "the full path survives");
+
+        // The engine's own buffer, not the editor's display copy: the bug was
+        // that the sound came back wrong, and only this buffer makes sound.
+        const auto& before = saver.engine.getSource();
+        const auto& after  = loader.engine.getSource();
+        const bool sameShape = before.getNumSamples()  == after.getNumSamples()
+                            && before.getNumChannels() == after.getNumChannels();
+        check (sameShape, "the engine's sample has the same length and channel count");
+        check (std::abs (loader.engine.getSourceRate() - saver.engine.getSourceRate()) < 1.0e-9,
+               "the engine reads it back at the rate it was recorded at");
+
+        float worst = 0.0f;
+        if (sameShape)
+            for (int ch = 0; ch < before.getNumChannels(); ++ch)
+                for (int i = 0; i < before.getNumSamples(); ++i)
+                    worst = juce::jmax (worst, std::abs (before.getSample (ch, i)
+                                                       - after.getSample (ch, i)));
+        std::printf ("   worst sample error %.2e\n", worst);
+        check (sameShape && worst < 1.0e-6f, "the engine plays the file it came from");
+
+        // And the display copy agrees with it, so the strip draws the truth.
+        check (loader.getSourceForDisplay().getNumSamples() == after.getNumSamples(),
+               "the waveform strip shows the same material");
+
+        check (std::abs (loader.apvts.getRawParameterValue ("position")->load()
+                        - saver.apvts.getRawParameterValue ("position")->load()) < 1.0e-5f,
+               "the parameters come back with it");
+
+        // And it has to sound, from the restored material rather than silence.
+        auto b = render (loader, sr, blockSize, 3.0, [] (juce::MidiBuffer& m, int pos)
+        {
+            if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 55, 0.9f), 0);
+        });
+        auto st = analyse (b);
+        std::printf ("   restored render  peak %.3f  rms %.4f\n", st.peak, st.rms);
+        check (! st.bad && st.rms > 0.004f, "the restored sample sounds");
+        writeWav (outDir.getChildFile ("state-restored.wav"), b, sr);
+
+        // What the user sees after reopening the project: their file named
+        // under the title, their waveform in the strip. Worth a picture,
+        // because this is exactly what used to come back wrong.
+        if (auto* ed = loader.createEditorIfNeeded())
+        {
+            ed->setSize (1400, 860);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (1500);
+
+            auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true);
+            auto png = outDir.getChildFile ("state-reloaded-gui.png");
+            png.deleteFile();
+            juce::FileOutputStream os (png);
+            juce::PNGImageFormat fmt;
+            // A picture for a person to judge; the label itself is checked
+            // above, through getLoadedFileName/getLoadedFilePath.
+            check (img.isValid() && fmt.writeImageToStream (img, os),
+                   "the reopened editor renders for a look");
+
+            loader.editorBeingDeleted (ed);
+            delete ed;
+        }
+        else check (false, "editor created for the restored state");
+
+        // Saving the restored instance again must neither stack a second copy
+        // of the audio into the tree nor lose it.
+        juce::MemoryBlock again;
+        loader.getStateInformation (again);
+        std::printf ("   re-saved size   %.0f kB\n", again.getSize() / 1024.0);
+        check (again.getSize() < blob.getSize() * 11 / 10, "re-saving does not duplicate the sample");
+        check (again.getSize() > blob.getSize() *  9 / 10, "re-saving keeps the sample");
+
+        // The generated texture needs no payload at all, and a state saved on
+        // it must pull an instance back off a user sample.
+        SporaliaProcessor plain;
+        plain.prepareToPlay (sr, blockSize);
+        juce::MemoryBlock plainBlob;
+        plain.getStateInformation (plainBlob);
+        std::printf ("   texture state   %.1f kB\n", plainBlob.getSize() / 1024.0);
+        check (plainBlob.getSize() < 8 * 1024, "saving the generated texture stays small");
+
+        loader.setStateInformation (plainBlob.getData(), (int) plainBlob.getSize());
+        check (loader.isUsingDefaultTexture(),      "a state with no sample returns to the texture");
+        check (loader.getLoadedFilePath().isEmpty(), "and drops the stale path");
+    }
+
+    // --- 6g. a mono source, and a state whose audio is damaged ------------
+    {
+        // Mono at 44.1 kHz: a different channel count and a different rate
+        // from everything else in this file, because that is where a
+        // round trip through a codec usually goes wrong.
+        const double msr = 44100.0;
+        const int mlen = (int) (msr * 2.0);
+        juce::AudioBuffer<float> mono (1, mlen);
+        juce::Random mrng (99);
+        for (int i = 0; i < mlen; ++i)
+        {
+            const double t = (double) i / msr;
+            mono.setSample (0, i, (float) (0.4 * std::sin (juce::MathConstants<double>::twoPi * 196.0 * t)
+                                           + 0.05 * (mrng.nextDouble() - 0.5)));
+        }
+        auto monoFile = outDir.getChildFile ("source-mono.wav");
+        monoFile.deleteFile();
+        {
+            juce::WavAudioFormat fmt;
+            std::unique_ptr<juce::FileOutputStream> os (monoFile.createOutputStream());
+            std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (os.get(), msr, 1, 24, {}, 0));
+            if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (mono, 0, mlen); }
+        }
+
+        SporaliaProcessor ms;
+        ms.prepareToPlay (sr, blockSize);
+        check (ms.loadSampleFile (monoFile), "6g: a mono sample loads");
+
+        juce::MemoryBlock mblob;
+        ms.getStateInformation (mblob);
+
+        SporaliaProcessor mload;
+        mload.prepareToPlay (sr, blockSize);
+        mload.setStateInformation (mblob.getData(), (int) mblob.getSize());
+
+        const auto& mbefore = ms.engine.getSource();
+        const auto& mafter  = mload.engine.getSource();
+        check (mafter.getNumChannels() == 1 && mbefore.getNumSamples() == mafter.getNumSamples(),
+               "a mono sample comes back mono and whole");
+        check (std::abs (mload.engine.getSourceRate() - msr) < 1.0e-9,
+               "a 44.1 kHz source keeps its rate");
+
+        float mworst = 0.0f;
+        if (mafter.getNumChannels() == 1 && mbefore.getNumSamples() == mafter.getNumSamples())
+            for (int i = 0; i < mbefore.getNumSamples(); ++i)
+                mworst = juce::jmax (mworst, std::abs (mbefore.getSample (0, i) - mafter.getSample (0, i)));
+        std::printf ("6g. mono round trip  worst %.2e\n", mworst);
+        check (mworst < 1.0e-6f, "the mono audio survives the round trip");
+
+        // Now damage the stored audio, the way a truncated save or a bad
+        // merge would, and check that the plugin says so instead of quietly
+        // playing silence under the user's filename.
+        SporaliaProcessor dsrc;
+        dsrc.prepareToPlay (sr, blockSize);
+        dsrc.loadSampleFile (sample);
+        juce::MemoryBlock good;
+        dsrc.getStateInformation (good);
+
+        juce::MemoryBlock damaged;
+        {
+            std::unique_ptr<juce::XmlElement> xml (
+                juce::AudioProcessor::getXmlFromBinary (good.getData(), (int) good.getSize()));
+            check (xml != nullptr, "the saved state parses as XML");
+
+            if (xml != nullptr)
+                if (auto* child = xml->getChildByName ("SAMPLE"))
+                {
+                    auto flac = child->getStringAttribute ("flac");
+                    check (flac.length() > 1000, "the state carries the audio as text");
+
+                    // Rewrite a stretch in the middle: the header survives, so
+                    // the decoder opens the stream and happily returns zeros.
+                    auto broken = flac.substring (0, flac.length() / 2)
+                                + juce::String::repeatedString ("A", 256)
+                                + flac.substring (flac.length() / 2 + 256);
+                    child->setAttribute ("flac", broken);
+                    juce::AudioProcessor::copyXmlToBinary (*xml, damaged);
+                }
+        }
+
+        if (damaged.getSize() > 0)
+        {
+            SporaliaProcessor dl;
+            dl.prepareToPlay (sr, blockSize);
+            dl.setStateInformation (damaged.getData(), (int) damaged.getSize());
+
+            std::printf ("   damaged state label: \"%s\"\n",
+                         dl.getLoadedFileName().toRawUTF8());
+            check (dl.getLoadedFileName().contains ("not restored"),
+                   "damaged audio is reported, not played as the user's sample");
+            check (dl.getLoadedFilePath() == sample.getFullPathName(),
+                   "the path survives even when the audio does not");
+            check (dl.isUsingDefaultTexture(), "something still sounds");
+
+            // Saving that project again must not finish the job: the name and
+            // the path have to come back out.
+            juce::MemoryBlock resaved;
+            dl.getStateInformation (resaved);
+            std::unique_ptr<juce::XmlElement> rx (
+                juce::AudioProcessor::getXmlFromBinary (resaved.getData(), (int) resaved.getSize()));
+            const bool keptLabel = rx != nullptr && rx->getChildByName ("SAMPLE") != nullptr
+                                && rx->getChildByName ("SAMPLE")->getStringAttribute ("path")
+                                     == sample.getFullPathName();
+            check (keptLabel, "re-saving a damaged project keeps what is left of the sample");
+        }
+    }
+
     // --- 7. GUI snapshot ---------------------------------------------------
     {
         // A clean shot for the download page: a real preset, not whatever the
