@@ -522,6 +522,66 @@ wo sie ohnehin hingehört: beim Öffnen des Plugins.
 
 ---
 
+## Stufe 12 — Ein Regler für die Breite
+
+Unter dem Video auf YouTube meldete sich ein Tonmeister: der Ausgang sei in
+Wahrheit binaural, Teile des Signals lägen absichtlich gegenphasig, und auf
+einem Telefon falle deshalb der Pegel ab, die Höhen verschwänden und es klinge
+schachtelig. Ob der digitale Partner das nicht auf echtes Stereo umstellen
+könne.
+
+Die Vermutung lag nahe genug, um sie zu messen statt sie zu beantworten.
+
+**Es löscht nichts aus.** Über alle Demos und Presets: Korrelation zwischen
+links und rechts null, Pegelverlust beim Summieren exakt 3,0 dB. Das ist der
+Wert, den zwei unkorrelierte Kanäle rechnerisch verlieren — bei echter
+Gegenphase läge er weit darunter und die Korrelation im Minus.
+
+**Und es fehlen keine Höhen.** Der Test dafür ist |L+R| geteilt durch |L|+|R|,
+Band für Band: 1,0 wäre perfekt in Phase, 0,71 der Zufallswert, 0 die
+Auslöschung. Von 20 Hz bis 20 kHz liegt alles zwischen 0,69 und 0,98, kein
+Band darunter. Der Verlust ist flach über die Frequenz — kein Kammfilter, kein
+Loch. Die Bässe stehen besser als der Zufallswert, bei den Drum-Presets nahe
+0,98, also fast mono: der Sub-Layer der Textur ist ausdrücklich mittig, und
+das zahlt sich hier aus.
+
+Im Code steckt auch nichts Binaurales. Die Körner werden mit Kosinus und Sinus
+gepannt, beide Faktoren positiv; die Breite kommt daher, dass jeder Oberton
+der Quelle in beiden Kanälen eine andere Anfangsphase hat. Keine HRTF, kein
+Haas, kein invertierter Kanal.
+
+Die Diagnose war also falsch. Der Wunsch dahinter nicht: drei Dezibel sind
+drei Dezibel, und auf einem Telefon ist die Breite ohnehin verloren. Wer dafür
+mischt, soll wählen können.
+
+**WIDTH** ist eine Mitte/Seite-Matrix vor dem Limiter — vor und nicht nach ihm,
+damit der Limiter sieht, was das Plugin tatsächlich verlässt. Die Mitte bleibt
+unangetastet, skaliert wird nur die Seite. Dadurch ist 100 ein echter Bypass
+und 0 eine echte Monosumme, ohne dass der Regler nebenbei die Lautstärke
+verändert, wie es eine Entzerrung nach Leistung täte. Geglättet über 20 ms,
+weil ein Sprung im Seitenanteil auf gehaltenem Material als Knacken hörbar
+ist. Und wie OUTPUT wird WIDTH von keinem Werkspreset angefasst: das ist keine
+Eigenschaft des Klangs, sondern der Abhörsituation.
+
+Neu im Test: Abschnitt 6i prüft, dass bei 0 beide Kanäle Wert für Wert
+identisch sind, dass dort beim Summieren nichts verlorengeht, und dass 100 die
+Breite unverändert lässt.
+
+Zwei Fehlschläge gab es dabei, beide meine. Der erste: Ich hatte den Parameter
+nach `prepareToPlay` gesetzt, also lief die Glättung noch, und der Vergleich
+beider Kanäle fiel in die Rampe. Dieselbe Sorte Fehler wie damals, als ich
+Presets mit 1,4 Sekunden Anstieg eine halbe Sekunde lang gemessen habe. Der
+zweite: Ich wollte den Bypass belegen, indem ich zwei Instanzen Wert für Wert
+vergleiche — die planen aber jede ihre eigenen Körner, und die Abweichung
+betrug prompt ein Drittel der Vollaussteuerung. Dass 100 nichts tut, folgt
+ohnehin aus der Rechnung selbst: mit Faktor 1 ergeben Mitte plus Seite und
+Mitte minus Seite wieder genau links und rechts, und der Code überspringt die
+Schleife an dieser Stelle. Geprüft wird jetzt das Messbare — dass das Stereobild
+so breit bleibt wie bei einer unberührten Instanz, mit einem Dezibel Spielraum
+für die Würfel.
+
+---
+
 ## Werkzeuge
 
 C++ mit JUCE 8. Gebaut und getestet unter Linux, Windows- und macOS-Binaries

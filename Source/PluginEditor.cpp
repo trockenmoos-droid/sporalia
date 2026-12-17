@@ -427,6 +427,7 @@ SporaliaEditor::SporaliaEditor (SporaliaProcessor& p)
         { "keytrack",   "KEY TRK"   },
         { "reverbsize", "SIZE"      },
         { "reverbmix",  "SPACE"     },
+        { "width",      "WIDTH"     },
     };
 
     for (const auto& v : voiceRow)

@@ -1151,6 +1151,94 @@ int main (int argc, char** argv)
         else check (false, "editor created for a user preset");
     }
 
+    // --- 6i. width ----------------------------------------------------------
+    {
+        std::printf ("\n--- width ---\n");
+
+        auto renderAt = [&] (float pct, const char* file)
+        {
+            SporaliaProcessor pp;
+            // Before prepareToPlay, so the width smoother starts at the value
+            // under test instead of ramping to it across the first 20 ms.
+            if (auto* q = pp.apvts.getParameter ("midigated"))
+                q->setValueNotifyingHost (1.0f);
+            if (auto* q = pp.apvts.getParameter ("width"))
+                q->setValueNotifyingHost (q->convertTo0to1 (pct));
+            pp.prepareToPlay (sr, blockSize);
+
+            auto b = render (pp, sr, blockSize, 2.5, [] (juce::MidiBuffer& m, int pos)
+            {
+                if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 48, 0.9f), 0);
+            });
+            if (file != nullptr)
+                writeWav (outDir.getChildFile (juce::String (file) + ".wav"), b, sr);
+            return b;
+        };
+
+        // How much of the programme survives being summed to mono. For two
+        // uncorrelated channels this is -3 dB; anything well below that would
+        // mean parts of the signal are cancelling.
+        auto monoDrop = [] (const juce::AudioBuffer<float>& b)
+        {
+            const auto* l = b.getReadPointer (0);
+            const auto* r = b.getReadPointer (1);
+            double st = 0.0, mo = 0.0;
+
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                st += 0.5 * ((double) l[i] * l[i] + (double) r[i] * r[i]);
+                const double m = 0.5 * ((double) l[i] + r[i]);
+                mo += m * m;
+            }
+
+            if (st <= 0.0) return 0.0f;
+            return (float) (10.0 * std::log10 (juce::jmax (1.0e-20, mo / st)));
+        };
+
+        const auto wide = renderAt (100.0f, "width-100");
+        const auto mono = renderAt (0.0f,   "width-0");
+
+        // At 0 the two channels must be the same signal, not merely similar.
+        float worst = 0.0f;
+        for (int i = 0; i < mono.getNumSamples(); ++i)
+            worst = juce::jmax (worst, std::abs (mono.getSample (0, i)
+                                                 - mono.getSample (1, i)));
+
+        std::printf ("6i. width 0  L-R worst %.2e   mono sum %+.2f dB\n",
+                     worst, monoDrop (mono));
+        std::printf ("6i. width 100            mono sum %+.2f dB\n", monoDrop (wide));
+
+        check (worst < 1.0e-6f, "width 0 gives identical channels");
+        check (monoDrop (mono) > -0.1f, "width 0 loses nothing in mono");
+        check (monoDrop (wide) < -2.0f, "width 100 is still wide");
+
+        // 100 has to leave the sound alone, or the knob would quietly colour
+        // every patch that never touches it. Two instances cannot be compared
+        // sample for sample — each schedules its own grains — so the check is
+        // that the stereo picture is the same width as an untouched instance.
+        // The arithmetic itself is a bypass by construction: with w = 1,
+        // mid + side and mid - side give back l and r exactly, and the code
+        // skips the loop altogether at that setting.
+        SporaliaProcessor ref;
+        if (auto* q = ref.apvts.getParameter ("midigated"))
+            q->setValueNotifyingHost (1.0f);
+        ref.prepareToPlay (sr, blockSize);
+        auto untouched = render (ref, sr, blockSize, 2.5, [] (juce::MidiBuffer& m, int pos)
+        {
+            if (pos == 0) m.addEvent (juce::MidiMessage::noteOn (1, 48, 0.9f), 0);
+        });
+
+        const float dUntouched = monoDrop (untouched);
+        const float dWide      = monoDrop (wide);
+
+        std::printf ("6i. untouched %+.2f dB vs width 100 %+.2f dB\n",
+                     dUntouched, dWide);
+        // A whole decibel of slack: the two renders schedule different grains,
+        // and that alone moves the figure by a few tenths. Tighter than this
+        // and the test would fail on nothing but the dice.
+        check (std::abs (dUntouched - dWide) < 1.0f, "width 100 leaves the width alone");
+    }
+
     // --- 7. GUI snapshot ---------------------------------------------------
     {
         // A clean shot for the download page: a real preset, not whatever the

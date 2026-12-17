@@ -155,6 +155,10 @@ private:
     juce::ValueTree userPresetParams;
     std::atomic<int> presetChangeCount { 0 };
     juce::dsp::Limiter<float> limiter;
+
+    // Mid/side width on the output. Smoothed, because a jump in the side
+    // gain is audible as a click on sustained material.
+    juce::SmoothedValue<float> widthSmooth;
     juce::Reverb reverb;
 
     static double estimateSourcePeriod (const juce::AudioBuffer<float>&, double rate);

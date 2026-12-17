@@ -121,6 +121,7 @@ namespace pid
     const juce::String glide      { "glide" };
     const juce::String reverse    { "reverse" };
     const juce::String freeze     { "freeze" };
+    const juce::String width      { "width" };
     const juce::String output     { "output" };
     const juce::String midiGated  { "midigated" };
     const juce::String rootNote   { "rootnote" };
@@ -205,6 +206,15 @@ APVTS::ParameterLayout SporaliaProcessor::createLayout()
                                      R { 0.0f, 1.0f }, 0.0f, pct()));
     layout.add (std::make_unique<P> (juce::ParameterID { pid::glide, 1 }, "Glide",
                                      R { -24.0f, 24.0f, 0.01f }, 0.0f, semis()));
+
+    // The grains are spread across the stereo field and the source material
+    // carries each harmonic at a different phase per channel, which is what
+    // makes the instrument wide. Summed to mono that costs the 3 dB any pair
+    // of uncorrelated channels costs — nothing cancels, but the level drops.
+    // This is the way out for anyone mixing for a phone: at 0 the two
+    // channels are identical, at 100 nothing is touched.
+    layout.add (std::make_unique<P> (juce::ParameterID { pid::width, 1 }, "Width",
+                                     R { 0.0f, 100.0f, 0.1f }, 100.0f, unit ("%", 0)));
 
     layout.add (std::make_unique<P> (juce::ParameterID { pid::output, 1 }, "Output",
                                      R { -24.0f, 12.0f, 0.1f }, -4.2f, unit ("dB", 1)));
@@ -348,6 +358,10 @@ void SporaliaProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     reverb.setSampleRate (sampleRate);
     reverb.reset();
 
+    widthSmooth.reset (sampleRate, 0.02);
+    widthSmooth.setCurrentAndTargetValue (
+        apvts.getRawParameterValue (pid::width)->load() * 0.01f);
+
     engine.allNotesOff();
 }
 
@@ -465,6 +479,36 @@ void SporaliaProcessor::processBlock (juce::AudioBuffer<float>& buffer,
                                   buffer.getNumSamples());
         else if (buffer.getNumChannels() == 1)
             reverb.processMono (buffer.getWritePointer (0), buffer.getNumSamples());
+    }
+
+    // Width, before the limiter so that the limiter sees what leaves the
+    // plugin. Equal-power either side of unity would make the knob change
+    // loudness as well as width; this keeps the mid untouched and scales
+    // only the side, so 100 is a true bypass and 0 is a true mono sum.
+    if (buffer.getNumChannels() >= 2)
+    {
+        widthSmooth.setTargetValue (
+            apvts.getRawParameterValue (pid::width)->load() * 0.01f);
+
+        if (widthSmooth.isSmoothing() || widthSmooth.getTargetValue() < 1.0f)
+        {
+            auto* l = buffer.getWritePointer (0);
+            auto* r = buffer.getWritePointer (1);
+
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                const float w    = widthSmooth.getNextValue();
+                const float mid  = (l[i] + r[i]) * 0.5f;
+                const float side = (l[i] - r[i]) * 0.5f * w;
+
+                l[i] = mid + side;
+                r[i] = mid - side;
+            }
+        }
+        else
+        {
+            widthSmooth.skip (buffer.getNumSamples());
+        }
     }
 
     juce::dsp::AudioBlock<float> block (buffer);
@@ -806,7 +850,9 @@ bool SporaliaProcessor::isCurrentSoundEdited() const
         const auto child = saved.getChild (i);
         const auto id = child.getProperty ("id").toString();
 
-        if (id.isEmpty() || id == "output")   // OUTPUT is the user's trim, not the sound
+        // OUTPUT is the user's trim and WIDTH is how they are listening;
+        // neither belongs to the sound a factory preset describes.
+        if (id.isEmpty() || id == "output" || id == "width")
             continue;
 
         if (auto* current = apvts.getRawParameterValue (id))
