@@ -92,7 +92,7 @@ HTML = """<!doctype html>
   </div>
   <div class="foot">
     <b>Granularer Synthesizer</b> · VST3 / AU / LV2 · Windows, macOS, Linux<br>
-    v{VERSION} · 14. Dezember 2026 · erschienen am 3. Adventsonntag<br>
+    v{VERSION} · erschienen am 3. Adventsonntag 2026<br>
     Code geschrieben mit Claude (Opus 5) · www.trockenmoos.com/plugins
   </div>
 </section>
