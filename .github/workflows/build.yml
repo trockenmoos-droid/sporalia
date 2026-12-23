@@ -32,7 +32,9 @@ jobs:
           # cancelled without ever being given a machine. CMake builds for
           # arm64;x86_64 either way, so the package is the same universal
           # binary — only the machine that compiles it is a different one.
-          - os: macos-13
+          # macos-15-intel is the last x86_64 image GitHub offers; it goes
+          # away in August 2027, and then this has to return to arm64.
+          - os: macos-15-intel
             name: macOS
           - os: ubuntu-22.04
             name: Linux
