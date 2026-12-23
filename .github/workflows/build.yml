@@ -62,7 +62,6 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          cp README.md LICENSE dist/
           cp -R build/Sporalia_artefacts/Release/* dist/ 2>/dev/null || \
           cp -R build/Sporalia_artefacts/* dist/
 
@@ -76,6 +75,10 @@ jobs:
           # plugin. Three kilobytes, but nothing a person should have to
           # look at in a download.
           find dist -name '*.exp' -o -name '*.lib' | xargs -r rm -f
+
+          # The AGPL wants the licence to travel with the binary, so this has to
+          # come after the sweep above, not before it.
+          cp README.md LICENSE dist/
 
           echo "packaged:"
           ls -la dist/
