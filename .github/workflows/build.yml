@@ -27,7 +27,12 @@ jobs:
         include:
           - os: windows-latest
             name: Windows
-          - os: macos-latest
+          # Intel host, on purpose. The arm64 runners are often short of
+          # capacity: on 23 December two runs waited 38 minutes and were
+          # cancelled without ever being given a machine. CMake builds for
+          # arm64;x86_64 either way, so the package is the same universal
+          # binary — only the machine that compiles it is a different one.
+          - os: macos-13
             name: macOS
           - os: ubuntu-22.04
             name: Linux
